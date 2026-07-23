@@ -1,0 +1,13 @@
+{
+  "name": "nestec-erp",
+  "version": "1.2.0",
+  "description": "NESTEC ERP Platform — Solar installation project management",
+  "private": true,
+  "scripts": {
+    "start": "npx http-server -p $PORT -c-1",
+    "dev": "npx http-server -p 8000 -c-1"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
