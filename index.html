@@ -1,0 +1,1842 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>NESTEC ERP Platform</title>
+  <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.1/dist/cdn.min.js"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <style>
+    * { font-family: 'Inter', system-ui, sans-serif; }
+    [x-cloak] { display: none !important; }
+    .mono { font-family: 'JetBrains Mono', monospace; }
+    /* Custom scrollbar */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #d1d5db; border-radius: 3px; }
+    ::-webkit-scrollbar-thumb:hover { background: #9ca3af; }
+    /* Status pills */
+    .status-preparing { background: #F1F1EF; color: #5A5A66; }
+    .status-wip { background: #FBE0D6; color: #9A3412; }
+    .status-stuck { background: #FADBD8; color: #9F1239; }
+    .status-done { background: #DDEDEA; color: #0F7B6C; }
+    .status-locked { background: #E8E8E5; color: #737373; }
+    .status-invited { background: #DDEBF1; color: #1E40AF; }
+    .status-accepted { background: #DDEDEA; color: #0F7B6C; }
+    /* Gantt bars */
+    .gantt-bar { height: 24px; border-radius: 4px; }
+    /* Transition */
+    .fade-in { animation: fadeIn 0.2s ease-out; }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+    /* Print/Export */
+    @media print { .no-print { display: none !important; } }
+    /* Modal backdrop */
+    .modal-backdrop { background: rgba(0,0,0,0.4); backdrop-filter: blur(2px); }
+  </style>
+</head>
+<body class="bg-gray-50 text-gray-900">
+
+<div x-data="erpApp()" x-init="init()" x-cloak class="flex h-screen overflow-hidden">
+
+  <!-- Sidebar -->
+  <aside class="w-64 bg-white border-r border-gray-200 flex flex-col flex-shrink-0 no-print">
+    <!-- Logo -->
+    <div class="h-14 flex items-center px-5 border-b border-gray-100">
+      <div class="flex items-center gap-2">
+        <div class="w-7 h-7 rounded-md bg-blue-600 flex items-center justify-center text-white font-bold text-xs">N</div>
+        <span class="font-semibold text-gray-800 text-sm">NESTEC ERP</span>
+      </div>
+    </div>
+
+    <!-- User badge -->
+    <div class="px-4 py-3 border-b border-gray-100">
+      <div class="flex items-center gap-2">
+        <div class="w-8 h-8 rounded-full flex items-center justify-center text-white font-semibold text-xs relative" :style="(currentUserEmp ? empAvatarStyle(currentUserEmp) : 'background:#9ca3af')" x-text="currentUserInitials()">
+          <span x-show="currentUserEmp" class="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2 border-white" :style="'background:' + getWorkingStatusColor(currentUserEmp)" :title="currentUserEmp?.workingStatus"></span>
+        </div>
+        <div class="flex-1 min-w-0">
+          <div class="text-xs font-medium text-gray-800 truncate" x-text="settings.currentUser || 'Select user'"></div>
+          <div class="text-xs text-gray-400 truncate" x-text="currentUserEmp?.jobTitle || (currentUserEmp?.role || 'Project Manager')"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Nav -->
+    <nav class="flex-1 overflow-y-auto py-2">
+      <template x-for="item in navItems" :key="item.id">
+        <button @click="currentView = item.id"
+          :class="currentView === item.id ? 'bg-blue-50 text-blue-600 border-blue-200' : 'text-gray-600 hover:bg-gray-50 border-transparent'"
+          class="w-full flex items-center gap-3 px-4 py-2.5 text-sm font-medium border-l-2 transition-colors text-left">
+          <span x-text="item.icon" class="text-base"></span>
+          <span x-text="item.label"></span>
+        </button>
+      </template>
+    </nav>
+
+    <!-- Bottom -->
+    <div class="p-4 border-t border-gray-100">
+      <div class="text-xs text-gray-400">v1.0 · Michael NESTEC</div>
+      <div class="flex gap-2 mt-2">
+        <button @click="exportData()" class="text-xs text-gray-500 hover:text-blue-600 flex items-center gap-1">
+          <span>📤</span> Export
+        </button>
+        <label class="text-xs text-gray-500 hover:text-blue-600 flex items-center gap-1 cursor-pointer">
+          <span>📥</span> Import
+          <input type="file" accept=".json" class="hidden" @change="importData($event)">
+        </label>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Main content -->
+  <main class="flex-1 flex flex-col overflow-hidden">
+
+    <!-- Top bar -->
+    <header class="h-12 bg-white border-b border-gray-200 flex items-center px-6 justify-between flex-shrink-0 no-print">
+      <h1 class="text-sm font-semibold text-gray-700" x-text="currentNavItem?.label || 'NESTEC ERP'"></h1>
+      <div class="flex items-center gap-3">
+        <span class="text-xs text-gray-400" x-text="new Date().toLocaleDateString('en-GB', {day:'2-digit',month:'short',year:'numeric'})"></span>
+        <span class="text-gray-300">|</span>
+        <span class="text-xs text-gray-500" x-text="new Date().toLocaleTimeString('en-GB', {hour:'2-digit',minute:'2-digit'}) + ' GMT+7'"></span>
+      </div>
+    </header>
+
+    <!-- Content area -->
+    <div class="flex-1 overflow-y-auto p-6">
+
+      <!-- ===== DASHBOARD ===== -->
+      <div x-show="currentView === 'dashboard'" x-transition:enter="fade-in" class="space-y-6">
+
+        <!-- Welcome -->
+        <div class="bg-gradient-to-r from-blue-600 to-blue-700 rounded-xl p-6 text-white">
+          <h2 class="text-xl font-bold mb-1">Good <span x-text="greeting()"></span>, <span x-text="settings.currentUser || 'Manager'"></span></h2>
+          <p class="text-blue-100 text-sm">NESTEC Project Management Platform · <span x-text="stats.totalProjects"></span> active projects · <span x-text="stats.totalTasks"></span> tasks</p>
+        </div>
+
+        <!-- KPI Cards -->
+        <div class="grid grid-cols-4 gap-4">
+          <div class="bg-white rounded-xl p-5 border border-gray-100 shadow-sm">
+            <div class="text-xs text-gray-500 mb-1">Total Projects</div>
+            <div class="text-3xl font-bold text-gray-800" x-text="stats.totalProjects">0</div>
+            <div class="text-xs text-gray-400 mt-1">Active</div>
+          </div>
+          <div class="bg-white rounded-xl p-5 border border-gray-100 shadow-sm">
+            <div class="text-xs text-gray-500 mb-1">Total Tasks</div>
+            <div class="text-3xl font-bold text-gray-800" x-text="stats.totalTasks">0</div>
+            <div class="text-xs text-gray-400 mt-1"><span x-text="stats.tasksDone"></span> done</div>
+          </div>
+          <div class="bg-white rounded-xl p-5 border border-gray-100 shadow-sm">
+            <div class="text-xs text-gray-500 mb-1">Team Members</div>
+            <div class="text-3xl font-bold text-gray-800" x-text="stats.totalEmployees">0</div>
+            <div class="text-xs text-gray-400 mt-1"><span x-text="stats.acceptedEmployees"></span> active</div>
+          </div>
+          <div class="bg-white rounded-xl p-5 border border-gray-100 shadow-sm">
+            <div class="text-xs text-gray-500 mb-1">Completion Rate</div>
+            <div class="text-3xl font-bold" :class="stats.completionRate >= 50 ? 'text-green-600' : 'text-orange-500'" x-text="stats.completionRate + '%'">0%</div>
+            <div class="text-xs text-gray-400 mt-1">Tasks done</div>
+          </div>
+        </div>
+
+        <!-- Project Cards -->
+        <div>
+          <h3 class="text-sm font-semibold text-gray-700 mb-3">📁 Active Projects</h3>
+          <div class="grid grid-cols-2 gap-4">
+            <template x-for="project in projects" :key="project.id">
+              <div class="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden hover:shadow-md transition-shadow cursor-pointer" @click="openProject(project.id)">
+                <div class="p-5">
+                  <div class="flex items-start justify-between mb-2">
+                    <div>
+                      <div class="text-xs text-blue-600 font-medium" x-text="project.id"></div>
+                      <div class="font-semibold text-gray-800" x-text="project.name"></div>
+                    </div>
+                    <span class="text-xs font-medium px-2 py-1 rounded-full" :class="getProjectStatusClass(project.status)" x-text="project.status"></span>
+                  </div>
+                  <div class="text-xs text-gray-500 mb-3" x-text="'👤 ' + project.manager + ' · 📅 ' + formatDate(project.startDate) + ' → ' + formatDate(project.endDate)"></div>
+                  <!-- Progress -->
+                  <div class="mb-2">
+                    <div class="flex justify-between text-xs text-gray-500 mb-1">
+                      <span>Progress</span>
+                      <span x-text="getProjectProgress(project.id) + '%'"></span>
+                    </div>
+                    <div class="h-1.5 bg-gray-100 rounded-full overflow-hidden">
+                      <div class="h-full rounded-full transition-all" :class="getProjectProgress(project.id) >= 80 ? 'bg-green-500' : getProjectProgress(project.id) >= 40 ? 'bg-blue-500' : 'bg-orange-400'" :style="'width:' + getProjectProgress(project.id) + '%'"></div>
+                    </div>
+                  </div>
+                  <div class="text-xs text-gray-400">
+                    <span x-text="getProjectTaskCount(project.id)"></span> tasks ·
+                    <span x-text="getProjectTasksDone(project.id)"></span> done
+                  </div>
+                </div>
+                <div class="px-5 py-2 bg-gray-50 border-t border-gray-100 text-xs text-blue-600 font-medium text-center">
+                  Open Task Management →
+                </div>
+              </div>
+            </template>
+          </div>
+        </div>
+      </div>
+
+      <!-- ===== EMPLOYEES ===== -->
+      <div x-show="currentView === 'employees'" x-transition:enter="fade-in" class="space-y-4">
+        <div class="flex items-center justify-between">
+          <h2 class="text-lg font-semibold text-gray-800">Employees</h2>
+          <button @click="openModal('employee')" class="bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium px-4 py-2 rounded-lg flex items-center gap-2 transition-colors">
+            <span>＋</span> Invite Employee
+          </button>
+        </div>
+
+        <!-- Stats -->
+        <div class="grid grid-cols-3 gap-4">
+          <div class="bg-white rounded-xl p-4 border border-gray-100 shadow-sm text-center">
+            <div class="text-2xl font-bold text-gray-800" x-text="employees.length">0</div>
+            <div class="text-xs text-gray-500">Total</div>
+          </div>
+          <div class="bg-white rounded-xl p-4 border border-gray-100 shadow-sm text-center">
+            <div class="text-2xl font-bold text-green-600" x-text="employees.filter(e => e.status === 'Accepted').length">0</div>
+            <div class="text-xs text-gray-500">Accepted</div>
+          </div>
+          <div class="bg-white rounded-xl p-4 border border-gray-100 shadow-sm text-center">
+            <div class="text-2xl font-bold text-blue-600" x-text="employees.filter(e => e.status === 'Invited').length">0</div>
+            <div class="text-xs text-gray-500">Invited</div>
+          </div>
+        </div>
+
+        <!-- Table -->
+        <div class="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden">
+          <table class="w-full text-sm">
+            <thead class="bg-gray-50 border-b border-gray-100">
+              <tr>
+                <th class="text-left px-4 py-3 font-semibold text-gray-600 text-xs">ID</th>
+                <th class="text-left px-4 py-3 font-semibold text-gray-600 text-xs">Name</th>
+                <th class="text-left px-4 py-3 font-semibold text-gray-600 text-xs">Email</th>
+                <th class="text-left px-4 py-3 font-semibold text-gray-600 text-xs">Role</th>
+                <th class="text-left px-4 py-3 font-semibold text-gray-600 text-xs">Project</th>
+                <th class="text-left px-4 py-3 font-semibold text-gray-600 text-xs">Status</th>
+                <th class="text-left px-4 py-3 font-semibold text-gray-600 text-xs">Invite Date</th>
+                <th class="text-left px-4 py-3 font-semibold text-gray-600 text-xs">Actions</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-gray-50">
+              <template x-for="emp in employees" :key="emp.id">
+                <tr class="hover:bg-gray-50 transition-colors">
+                  <td class="px-4 py-3 mono text-xs text-gray-500" x-text="emp.id"></td>
+                  <td class="px-4 py-3 font-medium text-gray-800" x-text="emp.name"></td>
+                  <td class="px-4 py-3 text-gray-600" x-text="emp.email"></td>
+                  <td class="px-4 py-3 text-gray-600" x-text="emp.role"></td>
+                  <td class="px-4 py-3 text-xs">
+                    <span class="bg-blue-50 text-blue-700 px-2 py-0.5 rounded font-medium" x-text="emp.project || '-'"></span>
+                  </td>
+                  <td class="px-4 py-3">
+                    <span class="text-xs font-semibold px-2 py-1 rounded-full" :class="emp.status === 'Accepted' ? 'status-accepted' : 'status-invited'" x-text="emp.status"></span>
+                  </td>
+                  <td class="px-4 py-3 text-gray-500 text-xs" x-text="formatDate(emp.inviteDate)"></td>
+                  <td class="px-4 py-3">
+                    <div class="flex gap-1">
+                      <button @click="editEmployee(emp)" :title="canEditEmployee(emp) ? 'Edit profile' : 'View only — only HR / Managing Director can edit other employees'" class="text-xs px-2 py-1 rounded hover:bg-blue-50" :class="canEditEmployee(emp) ? 'text-blue-600 hover:text-blue-800' : 'text-gray-400 hover:text-gray-600'">
+                        <span x-text="canEditEmployee(emp) ? 'Edit' : 'View'"></span>
+                      </button>
+                      <button @click="deleteEmployee(emp.id)" x-show="canEditEmployee(emp)" class="text-xs text-red-500 hover:text-red-700 px-2 py-1 rounded hover:bg-red-50">Delete</button>
+                    </div>
+                  </td>
+                </tr>
+              </template>
+            </tbody>
+          </table>
+          <div x-show="employees.length === 0" class="p-8 text-center text-gray-400 text-sm">
+            No employees yet. Click "Invite Employee" to add one.
+          </div>
+        </div>
+      </div>
+
+      <!-- ===== TASKS ===== -->
+      <div x-show="currentView === 'tasks'" x-transition:enter="fade-in" class="space-y-4">
+        <div class="flex items-center justify-between">
+          <div class="flex items-center gap-3">
+            <h2 class="text-lg font-semibold text-gray-800">Task Management</h2>
+            <!-- Project filter -->
+            <select x-model="taskFilter.project" class="text-sm border border-gray-200 rounded-lg px-3 py-1.5 text-gray-700 bg-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none">
+              <option value="">All Projects</option>
+              <template x-for="p in projects" :key="p.id">
+                <option :value="p.id" x-text="p.id + ' — ' + p.name"></option>
+              </template>
+            </select>
+            <!-- Owner filter -->
+            <select x-model="taskFilter.owner" class="text-sm border border-gray-200 rounded-lg px-3 py-1.5 text-gray-700 bg-white focus:ring-2 focus:ring-blue-500 outline-none">
+              <option value="">All Owners</option>
+              <template x-for="u in uniqueOwners()" :key="u">
+                <option :value="u" x-text="u"></option>
+              </template>
+            </select>
+            <!-- My tasks toggle -->
+            <label class="flex items-center gap-1.5 text-sm text-gray-600 cursor-pointer">
+              <input type="checkbox" x-model="taskFilter.myTasks" class="rounded border-gray-300 text-blue-600 focus:ring-blue-500">
+              My Tasks Only
+            </label>
+          </div>
+          <button @click="openModal('task')" class="bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium px-4 py-2 rounded-lg flex items-center gap-2 transition-colors">
+            <span>＋</span> New Task
+          </button>
+        </div>
+
+        <!-- Task Table -->
+        <div class="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden">
+          <div class="overflow-x-auto">
+            <table class="w-full text-sm">
+              <thead class="bg-gray-50 border-b border-gray-100">
+                <tr>
+                  <th class="px-3 py-3 text-xs font-semibold text-gray-600 w-8">✓</th>
+                  <th class="px-3 py-3 text-xs font-semibold text-gray-600 w-16">ID</th>
+                  <th class="px-4 py-3 text-xs font-semibold text-gray-600 min-w-64">Task Description</th>
+                  <th class="px-4 py-3 text-xs font-semibold text-gray-600 w-32">Owner</th>
+                  <th class="px-4 py-3 text-xs font-semibold text-gray-600 w-32">Status</th>
+                  <th class="px-4 py-3 text-xs font-semibold text-gray-600 w-28">Due Date</th>
+                  <th class="px-4 py-3 text-xs font-semibold text-gray-600 w-32">Assignee</th>
+                  <th class="px-4 py-3 text-xs font-semibold text-gray-600 w-24">Start</th>
+                  <th class="px-4 py-3 text-xs font-semibold text-gray-600 w-24">End</th>
+                  <th class="px-4 py-3 text-xs font-semibold text-gray-600 w-24">Dep. On</th>
+                  <th class="px-4 py-3 text-xs font-semibold text-gray-600 w-8">Lvl</th>
+                  <th class="px-4 py-3 text-xs font-semibold text-gray-600 min-w-40">Status Updates</th>
+                  <th class="px-4 py-3 text-xs font-semibold text-gray-600 w-8">Act.</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-gray-50">
+                <template x-for="task in filteredTasks()" :key="task.id">
+                  <tr class="hover:bg-gray-50 transition-colors" :class="{'bg-gray-50 opacity-60': task.indent > 0}">
+                    <!-- Check -->
+                    <td class="px-3 py-3 text-center">
+                      <input type="checkbox" x-model="task.checked" @change="saveData()" class="rounded border-gray-300 text-blue-600 focus:ring-blue-500 w-4 h-4">
+                    </td>
+                    <!-- ID -->
+                    <td class="px-3 py-3 mono text-xs text-gray-500" x-text="task.id"></td>
+                    <!-- Description -->
+                    <td class="px-4 py-3" :style="'padding-left:' + (16 + task.indent * 16) + 'px'">
+                      <div class="text-gray-800" :class="{'line-through text-gray-400': task.checked}" x-text="task.description"></div>
+                      <div class="text-xs text-gray-400 mt-0.5" x-show="task.note" x-text="task.note"></div>
+                    </td>
+                    <!-- Owner -->
+                    <td class="px-4 py-3 text-gray-700 text-xs" x-text="task.owner"></td>
+                    <!-- Status -->
+                    <td class="px-4 py-3">
+                      <div x-show="canChangeStatus(task)">
+                        <select x-model="task.status" @change="onStatusChange(task)" class="text-xs font-semibold px-2 py-1 rounded-full border-0 cursor-pointer focus:ring-2 focus:ring-blue-500" :class="getStatusClass(task.status)">
+                          <option value="Preparing">Preparing</option>
+                          <option value="Work-in-Process">Work-in-Process</option>
+                          <option value="Stuck">Stuck</option>
+                          <option value="Done">Done</option>
+                        </select>
+                      </div>
+                      <div x-show="!canChangeStatus(task)">
+                        <span class="text-xs font-semibold px-2 py-1 rounded-full" :class="getStatusClass(task.status) + ' cursor-not-allowed'" x-text="task.status"></span>
+                        <div class="text-xs text-gray-400 mt-0.5" x-show="task.owner !== settings.currentUser">Owner only</div>
+                      </div>
+                    </td>
+                    <!-- Due Date -->
+                    <td class="px-4 py-3 text-xs" :class="isOverdue(task) ? 'text-red-600 font-semibold' : 'text-gray-600'" x-text="formatDate(task.dueDate)"></td>
+                    <!-- Assignee -->
+                    <td class="px-4 py-3 text-xs text-gray-700" x-text="task.assignee || '-'"></td>
+                    <!-- Start -->
+                    <td class="px-4 py-3 text-xs text-gray-500 mono" x-text="formatDate(task.timelineStart)"></td>
+                    <!-- End -->
+                    <td class="px-4 py-3 text-xs text-gray-500 mono" x-text="formatDate(task.timelineEnd)"></td>
+                    <!-- Dependent On -->
+                    <td class="px-4 py-3 text-xs">
+                      <span x-show="task.dependentOn" class="bg-gray-100 text-gray-600 px-1.5 py-0.5 rounded font-mono" x-text="task.dependentOn"></span>
+                      <span x-show="!task.dependentOn" class="text-gray-300">—</span>
+                    </td>
+                    <!-- Indent Level -->
+                    <td class="px-4 py-3 text-center text-xs text-gray-400" x-text="task.indent || ''"></td>
+                    <!-- Status Updates -->
+                    <td class="px-4 py-3 text-xs text-gray-500 max-w-xs">
+                      <div class="space-y-0.5">
+                        <template x-for="log in (task.statusLog || []).slice(-3)" :key="log.timestamp">
+                          <div class="truncate" :title="log.text">
+                            <span class="text-gray-400" x-text="'[' + formatDateTime(log.timestamp) + ']'"></span>
+                            <span x-text="log.text"></span>
+                          </div>
+                        </template>
+                        <button @click="openModal('statusUpdate', task)" class="text-xs text-blue-500 hover:text-blue-700 mt-1">+ Add update</button>
+                      </div>
+                    </td>
+                    <!-- Actions -->
+                    <td class="px-4 py-3">
+                      <div class="flex gap-1">
+                        <button @click="editTask(task)" class="text-xs text-blue-600 hover:text-blue-800 p-1 rounded hover:bg-blue-50">✏️</button>
+                        <button @click="addSubTask(task)" class="text-xs text-green-600 hover:text-green-800 p-1 rounded hover:bg-green-50" title="Add sub-task">＋</button>
+                        <button @click="deleteTask(task.id)" class="text-xs text-red-500 hover:text-red-700 p-1 rounded hover:bg-red-50">🗑️</button>
+                      </div>
+                    </td>
+                  </tr>
+                </template>
+              </tbody>
+            </table>
+          </div>
+          <div x-show="filteredTasks().length === 0" class="p-8 text-center text-gray-400 text-sm">
+            No tasks found. Click "New Task" to create one.
+          </div>
+        </div>
+
+        <!-- Summary -->
+        <div class="grid grid-cols-5 gap-3">
+          <div class="bg-white rounded-lg p-3 border border-gray-100 text-center">
+            <div class="text-xl font-bold text-gray-800" x-text="tasks.length">0</div>
+            <div class="text-xs text-gray-500">Total</div>
+          </div>
+          <div class="bg-white rounded-lg p-3 border border-gray-100 text-center">
+            <div class="text-xl font-bold text-green-600" x-text="tasks.filter(t => t.status === 'Done').length">0</div>
+            <div class="text-xs text-gray-500">Done</div>
+          </div>
+          <div class="bg-white rounded-lg p-3 border border-gray-100 text-center">
+            <div class="text-xl font-bold text-orange-500" x-text="tasks.filter(t => t.status === 'Work-in-Process').length">0</div>
+            <div class="text-xs text-gray-500">WIP</div>
+          </div>
+          <div class="bg-white rounded-lg p-3 border border-gray-100 text-center">
+            <div class="text-xl font-bold text-red-500" x-text="tasks.filter(t => t.status === 'Stuck').length">0</div>
+            <div class="text-xs text-gray-500">Stuck</div>
+          </div>
+          <div class="bg-white rounded-lg p-3 border border-gray-100 text-center">
+            <div class="text-xl font-bold text-gray-500" x-text="tasks.filter(t => t.status === 'Preparing').length">0</div>
+            <div class="text-xs text-gray-500">Preparing</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ===== GANTT ===== -->
+      <div x-show="currentView === 'gantt'" x-transition:enter="fade-in" class="space-y-4">
+        <div class="flex items-center justify-between">
+          <h2 class="text-lg font-semibold text-gray-800">Gantt Chart</h2>
+          <select x-model="ganttProject" class="text-sm border border-gray-200 rounded-lg px-3 py-1.5 bg-white focus:ring-2 focus:ring-blue-500 outline-none">
+            <option value="">All Projects</option>
+            <template x-for="p in projects" :key="p.id">
+              <option :value="p.id" x-text="p.id + ' — ' + p.name"></option>
+            </template>
+          </select>
+        </div>
+
+        <!-- Gantt Container -->
+        <div class="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden">
+          <!-- Gantt Header (dates) -->
+          <div class="flex border-b border-gray-100 bg-gray-50 sticky top-0 z-10">
+            <div class="w-64 flex-shrink-0 px-4 py-2 border-r border-gray-100">
+              <span class="text-xs font-semibold text-gray-600">Task</span>
+            </div>
+            <div class="flex-1 flex overflow-x-auto" id="gantt-header-dates">
+              <template x-for="week in ganttWeeks()" :key="week.start">
+                <div class="flex-shrink-0 w-24 border-r border-gray-100 text-center px-1 py-2">
+                  <div class="text-xs font-semibold text-gray-600" x-text="week.label"></div>
+                  <div class="flex">
+                    <template x-for="day in week.days" :key="day">
+                      <div class="flex-1 text-xs text-gray-400" x-text="day"></div>
+                    </template>
+                  </div>
+                </div>
+              </template>
+            </div>
+          </div>
+
+          <!-- Gantt Rows -->
+          <div class="divide-y divide-gray-50">
+            <template x-for="task in filteredGanttTasks()" :key="task.id">
+              <div class="flex items-center hover:bg-gray-50 transition-colors" :style="'height: 36px'">
+                <!-- Task name -->
+                <div class="w-64 flex-shrink-0 px-4 py-1.5 border-r border-gray-100">
+                  <div class="flex items-center gap-1.5">
+                    <span class="text-xs mono text-gray-400" x-text="task.id"></span>
+                    <span class="text-sm text-gray-800 truncate" :class="{'font-medium': task.indent === 0}" :style="task.indent > 0 ? 'padding-left: ' + (task.indent * 16) + 'px' : ''" x-text="task.description"></span>
+                  </div>
+                </div>
+                <!-- Gantt bars area -->
+                <div class="flex-1 relative h-full" id="gantt-bars">
+                  <template x-for="week in ganttWeeks()" :key="week.start">
+                    <div class="flex-shrink-0 w-24 border-r border-gray-100 relative">
+                      <!-- Background day cells -->
+                      <div class="absolute inset-0 flex">
+                        <template x-for="day in week.days" :key="day">
+                          <div class="flex-1"></div>
+                        </template>
+                      </div>
+                    </div>
+                  </template>
+                  <!-- Bar -->
+                  <div x-show="task.timelineStart && task.timelineEnd"
+                    class="absolute top-1/2 -translate-y-1/2 gantt-bar cursor-pointer"
+                    :class="getStatusGanttClass(task.status)"
+                    :style="getGanttBarStyle(task)">
+                    <div class="px-2 text-xs text-white font-medium truncate leading-6" x-text="task.description"></div>
+                  </div>
+                </div>
+              </div>
+            </template>
+          </div>
+
+          <!-- Legend -->
+          <div class="flex items-center gap-4 px-4 py-3 bg-gray-50 border-t border-gray-100">
+            <span class="text-xs font-semibold text-gray-600">Legend:</span>
+            <span class="text-xs font-medium px-2 py-0.5 rounded status-preparing">Preparing</span>
+            <span class="text-xs font-medium px-2 py-0.5 rounded status-wip">Work-in-Process</span>
+            <span class="text-xs font-medium px-2 py-0.5 rounded status-stuck">Stuck</span>
+            <span class="text-xs font-medium px-2 py-0.5 rounded status-done">Done</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- ===== ACTIVITY LOG ===== -->
+      <div x-show="currentView === 'activity'" x-transition:enter="fade-in" class="space-y-4">
+        <div class="flex items-center justify-between">
+          <h2 class="text-lg font-semibold text-gray-800">Activity Log</h2>
+          <button @click="clearActivityLog()" class="text-sm text-gray-500 hover:text-red-600 px-3 py-1.5 rounded-lg hover:bg-red-50 transition-colors">Clear Log</button>
+        </div>
+
+        <!-- Filter -->
+        <div class="flex items-center gap-3">
+          <select x-model="activityFilter.project" class="text-sm border border-gray-200 rounded-lg px-3 py-1.5 bg-white focus:ring-2 focus:ring-blue-500 outline-none">
+            <option value="">All Projects</option>
+            <template x-for="p in projects" :key="p.id">
+              <option :value="p.id" x-text="p.id + ' — ' + p.name"></option>
+            </template>
+          </select>
+          <select x-model="activityFilter.user" class="text-sm border border-gray-200 rounded-lg px-3 py-1.5 bg-white focus:ring-2 focus:ring-blue-500 outline-none">
+            <option value="">All Users</option>
+            <template x-for="u in uniqueOwners()" :key="u">
+              <option :value="u" x-text="u"></option>
+            </template>
+          </select>
+        </div>
+
+        <!-- Log entries -->
+        <div class="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden">
+          <div class="overflow-x-auto">
+            <table class="w-full text-sm">
+              <thead class="bg-gray-50 border-b border-gray-100">
+                <tr>
+                  <th class="text-left px-4 py-3 font-semibold text-gray-600 text-xs w-40">Timestamp</th>
+                  <th class="text-left px-4 py-3 font-semibold text-gray-600 text-xs w-16">Task</th>
+                  <th class="text-left px-4 py-3 font-semibold text-gray-600 text-xs w-20">Project</th>
+                  <th class="text-left px-4 py-3 font-semibold text-gray-600 text-xs w-28">Change</th>
+                  <th class="text-left px-4 py-3 font-semibold text-gray-600 text-xs w-28">By</th>
+                  <th class="text-left px-4 py-3 font-semibold text-gray-600 text-xs">Note</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-gray-50">
+                <template x-for="log in filteredActivityLogs()" :key="log.timestamp + log.taskId">
+                  <tr class="hover:bg-gray-50 transition-colors">
+                    <td class="px-4 py-3 text-xs text-gray-500 mono" x-text="formatDateTime(log.timestamp)"></td>
+                    <td class="px-4 py-3 mono text-xs text-blue-600 font-medium" x-text="log.taskId"></td>
+                    <td class="px-4 py-3 text-xs">
+                      <span class="bg-blue-50 text-blue-700 px-2 py-0.5 rounded font-medium" x-text="log.project || '-'"></span>
+                    </td>
+                    <td class="px-4 py-3">
+                      <span x-show="log.oldStatus" class="text-xs font-medium text-gray-500" x-text="log.oldStatus + ' → '"></span>
+                      <span class="text-xs font-semibold px-2 py-0.5 rounded-full" :class="getStatusClass(log.newStatus)" x-text="log.newStatus"></span>
+                    </td>
+                    <td class="px-4 py-3 text-xs text-gray-700" x-text="log.changedBy"></td>
+                    <td class="px-4 py-3 text-xs text-gray-500" x-text="log.note || '-'"></td>
+                  </tr>
+                </template>
+              </tbody>
+            </table>
+          </div>
+          <div x-show="filteredActivityLogs().length === 0" class="p-8 text-center text-gray-400 text-sm">
+            No activity logs yet.
+          </div>
+        </div>
+      </div>
+
+      <!-- ===== SETTINGS ===== -->
+      <div x-show="currentView === 'settings'" x-transition:enter="fade-in" class="space-y-6 max-w-3xl">
+
+        <!-- User -->
+        <div class="bg-white rounded-xl border border-gray-100 shadow-sm p-6">
+          <h3 class="font-semibold text-gray-800 mb-4">👤 Current User</h3>
+          <div>
+            <label class="block text-xs text-gray-500 mb-1">Select who you are (for owner-lock feature)</label>
+            <select x-model="settings.currentUser" @change="saveData()" class="w-full max-w-xs text-sm border border-gray-200 rounded-lg px-3 py-2 bg-white focus:ring-2 focus:ring-blue-500 outline-none">
+              <option value="">— Select —</option>
+              <template x-for="emp in employees" :key="emp.id">
+                <option :value="emp.name" x-text="emp.name + ' (' + emp.role + ')'"></option>
+              </template>
+            </select>
+          </div>
+        </div>
+
+        <!-- Projects -->
+        <div class="bg-white rounded-xl border border-gray-100 shadow-sm p-6">
+          <div class="flex items-center justify-between mb-4">
+            <h3 class="font-semibold text-gray-800">📁 Projects</h3>
+            <button @click="openModal('project')" class="text-sm text-blue-600 hover:text-blue-800 font-medium">＋ Add Project</button>
+          </div>
+          <div class="space-y-3">
+            <template x-for="project in projects" :key="project.id">
+              <div class="flex items-center gap-3 p-3 bg-gray-50 rounded-lg">
+                <div class="flex-1">
+                  <div class="text-sm font-medium text-gray-800" x-text="project.id + ' — ' + project.name"></div>
+                  <div class="text-xs text-gray-500" x-text="'Manager: ' + project.manager + ' · ' + formatDate(project.startDate) + ' → ' + formatDate(project.endDate)"></div>
+                </div>
+                <span class="text-xs font-medium px-2 py-1 rounded-full" :class="getProjectStatusClass(project.status)" x-text="project.status"></span>
+                <button @click="editProject(project)" class="text-xs text-blue-600 hover:text-blue-800">Edit</button>
+                <button @click="deleteProject(project.id)" class="text-xs text-red-500 hover:text-red-700">Delete</button>
+              </div>
+            </template>
+          </div>
+        </div>
+
+        <!-- Status Definitions -->
+        <div class="bg-white rounded-xl border border-gray-100 shadow-sm p-6">
+          <h3 class="font-semibold text-gray-800 mb-4">🏷️ Status Definitions</h3>
+          <div class="space-y-2">
+            <template x-for="st in statusDefinitions" :key="st.value">
+              <div class="flex items-center gap-3 p-3 bg-gray-50 rounded-lg">
+                <span class="text-xs font-semibold px-2 py-1 rounded-full w-36 text-center" :class="getStatusClass(st.value)" x-text="st.value"></span>
+                <span class="text-sm text-gray-600 flex-1" x-text="st.description"></span>
+              </div>
+            </template>
+          </div>
+        </div>
+
+        <!-- Column Toggles -->
+        <div class="bg-white rounded-xl border border-gray-100 shadow-sm p-6">
+          <h3 class="font-semibold text-gray-800 mb-4">⚙️ Task Column Visibility</h3>
+          <div class="grid grid-cols-3 gap-3">
+            <template x-for="col in columnToggles" :key="col.key">
+              <label class="flex items-center gap-2 p-3 bg-gray-50 rounded-lg cursor-pointer hover:bg-gray-100 transition-colors">
+                <input type="checkbox" x-model="col.visible" @change="saveData()" class="rounded border-gray-300 text-blue-600 focus:ring-blue-500">
+                <span class="text-sm text-gray-700" x-text="col.label"></span>
+              </label>
+            </template>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+<!-- ===== MODALS ===== (kept inside x-data scope for Alpine reactivity) ===== -->
+<div x-cloak x-show="modal.open" x-transition:enter="transition ease-out duration-200" x-transition:enter-start="opacity-0" x-transition:enter-end="opacity-100"
+  class="fixed inset-0 z-50 flex items-center justify-center p-4 modal-backdrop" @click.self="modal.open = false">
+
+  <!-- Employee Modal (legacy quick-add form, used when inviting new employee) -->
+  <div x-show="modal.type === 'employee'" class="bg-white rounded-2xl shadow-xl w-full max-w-md p-6 fade-in">
+    <h3 class="text-lg font-semibold text-gray-800 mb-4" x-text="modal.mode === 'edit' ? 'Edit Employee' : 'Invite Employee'"></h3>
+    <form @submit.prevent="saveEmployee()" class="space-y-4">
+      <div>
+        <label class="block text-xs text-gray-500 mb-1">Name *</label>
+        <input type="text" x-model="modal.data.name" required class="w-full text-sm border border-gray-200 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 outline-none">
+      </div>
+      <div>
+        <label class="block text-xs text-gray-500 mb-1">Email *</label>
+        <input type="email" x-model="modal.data.email" required class="w-full text-sm border border-gray-200 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 outline-none">
+      </div>
+      <div class="grid grid-cols-2 gap-3">
+        <div>
+          <label class="block text-xs text-gray-500 mb-1">Role</label>
+          <select x-model="modal.data.role" required class="w-full text-sm border border-gray-200 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 outline-none">
+            <template x-for="r in roles" :key="r">
+              <option :value="r" x-text="r"></option>
+            </template>
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs text-gray-500 mb-1">Project</label>
+          <select x-model="modal.data.project" class="w-full text-sm border border-gray-200 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 outline-none">
+            <option value="">— Select —</option>
+            <template x-for="p in projects" :key="p.id">
+              <option :value="p.id" x-text="p.id + ' — ' + p.name"></option>
+            </template>
+          </select>
+        </div>
+      </div>
+      <div>
+        <label class="block text-xs text-gray-500 mb-1">Status</label>
+        <select x-model="modal.data.status" class="w-full text-sm border border-gray-200 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 outline-none">
+          <option value="Invited">Invited</option>
+          <option value="Accepted">Accepted</option>
+        </select>
+      </div>
+      <div class="flex gap-3 pt-2">
+        <button type="submit" class="flex-1 bg-blue-600 hover:bg-blue-700 text-white font-medium py-2 rounded-lg transition-colors" x-text="modal.mode === 'edit' ? 'Save Changes' : 'Send Invite'"></button>
+        <button type="button" @click="modal.open = false" class="px-4 py-2 text-gray-500 hover:text-gray-700 font-medium rounded-lg hover:bg-gray-50 transition-colors">Cancel</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Profile Editor Modal (Teams-style, RBAC-aware) -->
+  <div x-show="modal.type === 'profile'" class="bg-white rounded-2xl shadow-xl w-full max-w-5xl fade-in max-h-[90vh] overflow-hidden flex flex-col" @click.stop>
+    <!-- Header -->
+    <div class="px-6 py-4 border-b border-gray-100 flex items-center justify-between flex-shrink-0">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-full flex items-center justify-center text-white font-semibold text-sm" :style="empAvatarStyle(modal.profile.employee)" x-text="empInitials(modal.profile.employee)"></div>
+        <div>
+          <div class="text-base font-semibold text-gray-800" x-text="modal.profile.employee?.name || 'Profile'"></div>
+          <div class="text-xs text-gray-500" x-text="modal.profile.employee?.email"></div>
+        </div>
+        <span x-show="!canEditEmployee(modal.profile.employee)" class="ml-2 text-xs bg-amber-50 text-amber-700 px-2 py-0.5 rounded border border-amber-200">🔒 View only</span>
+        <span x-show="isEditingOther(modal.profile.employee) && canEditEmployee(modal.profile.employee)" class="ml-2 text-xs bg-purple-50 text-purple-700 px-2 py-0.5 rounded border border-purple-200">👑 Admin editing</span>
+      </div>
+      <button @click="modal.open = false" class="text-gray-400 hover:text-gray-600 text-2xl leading-none">&times;</button>
+    </div>
+
+    <div class="flex flex-1 overflow-hidden">
+      <!-- Sidebar Nav -->
+      <nav class="w-56 bg-gray-50 border-r border-gray-100 p-3 flex-shrink-0 overflow-y-auto">
+        <template x-for="section in [
+          { id: 'personal', label: 'Personal info', icon: '👤' },
+          { id: 'working', label: 'Working status', icon: '🟢' },
+          { id: 'notifications', label: 'Notifications', icon: '🔔' },
+          { id: 'language', label: 'Language & region', icon: '🌐' },
+          { id: 'password', label: 'Password', icon: '🔑' },
+          { id: 'session', label: 'Session history', icon: '📋' },
+        ]" :key="section.id">
+          <button @click="modal.profile.activeSection = section.id"
+            :class="modal.profile.activeSection === section.id ? 'bg-white text-blue-700 font-semibold shadow-sm' : 'text-gray-600 hover:bg-white/60'"
+            class="w-full flex items-center gap-2 px-3 py-2 text-sm rounded-md mb-1 transition-colors text-left">
+            <span x-text="section.icon"></span>
+            <span x-text="section.label"></span>
+            <span x-show="!canEditProfileSection(modal.profile.employee, section.id) && section.id !== 'session'" class="ml-auto text-xs text-amber-600">🔒</span>
+          </button>
+        </template>
+      </nav>
+
+      <!-- Content area -->
+      <div class="flex-1 overflow-y-auto p-6 bg-white">
+
+        <!-- PERSONAL INFO -->
+        <div x-show="modal.profile.activeSection === 'personal'" class="space-y-4 fade-in">
+          <!-- Header card -->
+          <div class="bg-white border border-gray-200 rounded-xl p-6 flex items-start gap-6">
+            <div class="w-24 h-24 rounded-full flex items-center justify-center text-white font-bold text-3xl flex-shrink-0 relative" :style="empAvatarStyle(modal.profile.employee)" x-text="empInitials(modal.profile.employee)">
+                <span class="absolute -bottom-1 -right-1 w-6 h-6 rounded-full border-4 border-white" :style="'background:' + getWorkingStatusColor(modal.profile.employee)" :title="modal.profile.employee?.workingStatus"></span>
+              </div>
+            <div class="flex-1">
+              <div class="text-2xl font-semibold text-gray-800" x-text="modal.profile.employee?.name"></div>
+              <div class="text-xs text-gray-500 mt-1 flex items-center gap-1.5">
+                <span class="w-2 h-2 rounded-full" :style="'background:' + getWorkingStatusColor(modal.profile.employee)"></span>
+                <span x-text="modal.profile.employee?.workingStatus || 'Available'"></span>
+              </div>
+              <div class="mt-1">
+                <input type="text" x-model="modal.profile.employee.jobTitle" :disabled="!canEditProfileSection(modal.profile.employee, 'personal')" placeholder="Add a job title" class="text-sm text-gray-600 border-0 border-b border-transparent hover:border-gray-200 focus:border-blue-500 focus:ring-0 outline-none px-0 py-0.5 bg-transparent w-full" />
+              </div>
+              <div class="mt-2 flex items-center gap-2">
+                <span class="text-xs font-medium px-2 py-1 rounded" :class="modal.profile.employee?.role === 'Managing Director' ? 'bg-purple-100 text-purple-700' : 'bg-blue-100 text-blue-700'" x-text="modal.profile.employee?.role"></span>
+                <span x-show="modal.profile.employee?.status === 'Accepted'" class="text-xs font-medium px-2 py-1 rounded bg-green-100 text-green-700">Active</span>
+              </div>
+              <div class="mt-3 flex items-center gap-2">
+                <span class="text-xs text-gray-500">📅 Work schedule:</span>
+                <select x-model="modal.profile.employee.workSchedule" :disabled="!canEditProfileSection(modal.profile.employee, 'personal')" class="text-xs border border-gray-200 rounded px-2 py-0.5 focus:ring-2 focus:ring-blue-500 outline-none">
+                  <option>Full-time</option>
+                  <option>Part-time</option>
+                  <option>Contract</option>
+                </select>
+              </div>
+            </div>
+            <!-- Right column (contact) -->
+            <div class="w-48 text-xs space-y-2 border-l border-gray-100 pl-4">
+              <div>
+                <div class="text-gray-500 font-medium">✉️ Email</div>
+                <input type="email" x-model="modal.profile.employee.email" :disabled="!canEditProfileSection(modal.profile.employee, 'personal')" class="text-gray-700 w-full border-0 border-b border-transparent hover:border-gray-200 focus:border-blue-500 focus:ring-0 outline-none px-0 py-0.5 bg-transparent" />
+              </div>
+              <div>
+                <div class="text-gray-500 font-medium">📞 Phone</div>
+                <input type="text" x-model="modal.profile.employee.phone" :disabled="!canEditProfileSection(modal.profile.employee, 'personal')" placeholder="Add a phone" class="text-gray-700 w-full border-0 border-b border-transparent hover:border-gray-200 focus:border-blue-500 focus:ring-0 outline-none px-0 py-0.5 bg-transparent" />
+              </div>
+              <div>
+                <div class="text-gray-500 font-medium">📱 Mobile</div>
+                <input type="text" x-model="modal.profile.employee.mobile" :disabled="!canEditProfileSection(modal.profile.employee, 'personal')" placeholder="Add a mobile phone" class="text-gray-700 w-full border-0 border-b border-transparent hover:border-gray-200 focus:border-blue-500 focus:ring-0 outline-none px-0 py-0.5 bg-transparent" />
+              </div>
+              <div>
+                <div class="text-gray-500 font-medium">📍 Location</div>
+                <input type="text" x-model="modal.profile.employee.location" :disabled="!canEditProfileSection(modal.profile.employee, 'personal')" placeholder="Add a location" class="text-gray-700 w-full border-0 border-b border-transparent hover:border-gray-200 focus:border-blue-500 focus:ring-0 outline-none px-0 py-0.5 bg-transparent" />
+              </div>
+            </div>
+          </div>
+
+          <!-- Birthday / Anniversary / Project -->
+          <div class="grid grid-cols-2 gap-4">
+            <div class="bg-white border border-gray-200 rounded-xl p-5">
+              <div class="flex items-center gap-2 mb-3">
+                <span>🎂</span>
+                <span class="text-sm font-medium text-gray-700">Birthday</span>
+              </div>
+              <input type="date" x-model="modal.profile.employee.birthday" :disabled="!canEditProfileSection(modal.profile.employee, 'personal')" class="text-sm border border-gray-200 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 outline-none w-full" />
+            </div>
+            <div class="bg-white border border-gray-200 rounded-xl p-5">
+              <div class="flex items-center gap-2 mb-3">
+                <span>🎉</span>
+                <span class="text-sm font-medium text-gray-700">Work anniversary</span>
+              </div>
+              <input type="date" x-model="modal.profile.employee.anniversary" :disabled="!canEditProfileSection(modal.profile.employee, 'personal')" class="text-sm border border-gray-200 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 outline-none w-full" />
+            </div>
+          </div>
+
+          <!-- HR-only extras: role, project assignment, status -->
+          <div x-show="currentUserRole === 'HR' || currentUserRole === 'Managing Director'" class="bg-blue-50 border border-blue-200 rounded-xl p-5">
+            <div class="text-xs font-semibold text-blue-700 mb-3">👑 Admin-only fields</div>
+            <div class="grid grid-cols-3 gap-3">
+              <div>
+                <label class="block text-xs text-gray-600 mb-1">Role *</label>
+                <select x-model="modal.profile.employee.role" class="w-full text-sm border border-gray-200 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 outline-none">
+                  <template x-for="r in roles" :key="r">
+                    <option :value="r" x-text="r"></option>
+                  </template>
+                </select>
+              </div>
+              <div>
+                <label class="block text-xs text-gray-600 mb-1">Project</label>
+                <select x-model="modal.profile.employee.project" class="w-full text-sm border border-gray-200 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 outline-none">
+                  <option value="">— None —</option>
+                  <template x-for="p in projects" :key="p.id">
+                    <option :value="p.id" x-text="p.id + ' — ' + p.name"></option>
+                  </template>
+                </select>
+              </div>
+              <div>
+                <label class="block text-xs text-gray-600 mb-1">Account status</label>
+                <select x-model="modal.profile.employee.status" class="w-full text-sm border border-gray-200 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 outline-none">
+                  <option value="Invited">Invited</option>
+                  <option value="Accepted">Accepted</option>
+                </select>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- WORKING STATUS -->
+        <div x-show="modal.profile.activeSection === 'working'" class="space-y-4 fade-in">
+          <h3 class="text-lg font-semibold text-gray-800 mb-2">Working status</h3>
+          <p class="text-sm text-gray-600 mb-4">Set how you appear to teammates. Auto-saves on selection.</p>
+          <div class="grid grid-cols-3 gap-3">
+            <template x-for="opt in workingStatusOptions" :key="opt.id">
+              <button type="button" @click="setWorkingStatus(opt.id)" :disabled="!canEditProfileSection(modal.profile.employee, 'working')"
+                :class="modal.profile.employee?.workingStatus === opt.label ? 'border-blue-500 bg-blue-50 shadow-sm' : 'border-gray-200 hover:border-blue-300'"
+                class="bg-white border-2 rounded-xl p-4 transition-all text-left disabled:opacity-50 disabled:cursor-not-allowed">
+                <div class="flex items-center gap-2 mb-2">
+                  <span class="w-3 h-3 rounded-full" :style="'background:' + opt.dotColor"></span>
+                  <span class="text-sm font-medium text-gray-700" x-text="opt.label"></span>
+                  <span x-show="modal.profile.employee?.workingStatus === opt.label" class="ml-auto text-blue-600 text-xs">✓</span>
+                </div>
+                <div class="text-xs text-gray-500" x-text="opt.id === 'available' ? 'You are reachable.' : opt.id === 'busy' ? 'In a meeting / focus time.' : opt.id === 'away' ? 'Away from desk.' : opt.id === 'dnd' ? 'No notifications.' : 'Show as offline.'"></div>
+              </button>
+            </template>
+          </div>
+          <div class="bg-blue-50 border border-blue-200 rounded-lg p-3 text-xs text-blue-800 flex items-center gap-2">
+            <span>ℹ️</span>
+            <span>Current status: <strong x-text="modal.profile.employee?.workingStatus || 'Available'"></strong>. Changes are logged in Activity Log.</span>
+          </div>
+          <div x-show="!canEditProfileSection(modal.profile.employee, 'working')" class="bg-amber-50 border border-amber-200 rounded-lg p-3 text-xs text-amber-700">
+            🔒 You can only view this section. Working status is managed by HR / Managing Director.
+          </div>
+        </div>
+
+        <!-- NOTIFICATIONS -->
+        <div x-show="modal.profile.activeSection === 'notifications'" class="space-y-4 fade-in">
+          <h3 class="text-lg font-semibold text-gray-800 mb-2">Notifications</h3>
+          <p class="text-sm text-gray-600 mb-4">Choose what notifications you want to receive.</p>
+          <div class="space-y-2">
+            <template x-for="opt in [
+              { key: 'taskAssigned', label: 'Task assigned to me', desc: 'When a task is assigned to you' },
+              { key: 'statusChanged', label: 'Status changes on my tasks', desc: 'When a task you own has status updates' },
+              { key: 'mentions', label: 'Mentions', desc: 'When someone @mentions you in a note' },
+              { key: 'weeklyDigest', label: 'Weekly project digest', desc: 'Summary of project progress every Monday' },
+            ]" :key="opt.key">
+              <div class="flex items-center justify-between bg-white border border-gray-200 rounded-lg p-4">
+                <div>
+                  <div class="text-sm font-medium text-gray-800" x-text="opt.label"></div>
+                  <div class="text-xs text-gray-500 mt-0.5" x-text="opt.desc"></div>
+                </div>
+                <label class="relative inline-flex items-center cursor-pointer" :class="canEditProfileSection(modal.profile.employee, 'notifications') ? '' : 'opacity-50 pointer-events-none'">
+                  <input type="checkbox" x-model="modal.profile.notifications[opt.key]" class="sr-only peer">
+                  <div class="w-10 h-5 bg-gray-200 peer-focus:outline-none peer-focus:ring-2 peer-focus:ring-blue-300 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-blue-600"></div>
+                </label>
+              </div>
+            </template>
+          </div>
+        </div>
+
+        <!-- LANGUAGE & REGION -->
+        <div x-show="modal.profile.activeSection === 'language'" class="space-y-4 fade-in">
+          <h3 class="text-lg font-semibold text-gray-800 mb-2">Language & region</h3>
+          <p class="text-sm text-gray-600 mb-4">Display language and regional preferences.</p>
+          <div class="grid grid-cols-2 gap-4">
+            <div class="bg-white border border-gray-200 rounded-xl p-5">
+              <label class="block text-xs text-gray-500 mb-2">Display language</label>
+              <select x-model="modal.profile.employee.language" :disabled="!canEditProfileSection(modal.profile.employee, 'language')" class="w-full text-sm border border-gray-200 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 outline-none">
+                <option value="th-TH">🇹🇭 ไทย (Thailand)</option>
+                <option value="en-US">🇺🇸 English (United States)</option>
+                <option value="en-GB">🇬🇧 English (United Kingdom)</option>
+                <option value="de-DE">🇩🇪 Deutsch (Deutschland)</option>
+                <option value="vi-VN">🇻🇳 Tiếng Việt</option>
+                <option value="zh-CN">🇨🇳 中文 (简体)</option>
+                <option value="ja-JP">🇯🇵 日本語</option>
+              </select>
+            </div>
+            <div class="bg-white border border-gray-200 rounded-xl p-5">
+              <label class="block text-xs text-gray-500 mb-2">Region</label>
+              <select x-model="modal.profile.employee.region" :disabled="!canEditProfileSection(modal.profile.employee, 'language')" class="w-full text-sm border border-gray-200 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 outline-none">
+                <option value="TH">🇹🇭 Thailand</option>
+                <option value="VN">🇻🇳 Vietnam</option>
+                <option value="PH">🇵🇭 Philippines</option>
+                <option value="DE">🇩🇪 Germany</option>
+                <option value="US">🇺🇸 United States</option>
+                <option value="CN">🇨🇳 China</option>
+                <option value="JP">🇯🇵 Japan</option>
+              </select>
+            </div>
+          </div>
+          <div class="bg-blue-50 border border-blue-200 rounded-lg p-4 text-xs text-blue-800">
+            ℹ️ Language and region affect display formats (dates, currency, numbers) and notification templates. Data is stored per-user.
+          </div>
+        </div>
+
+        <!-- PASSWORD -->
+        <div x-show="modal.profile.activeSection === 'password'" class="space-y-4 fade-in">
+          <h3 class="text-lg font-semibold text-gray-800 mb-2">Password</h3>
+          <p class="text-sm text-gray-600 mb-4">Change your password. Min. 6 characters.</p>
+          <form @submit.prevent="changePassword()" class="space-y-3 max-w-md">
+            <div>
+              <label class="block text-xs text-gray-500 mb-1">Current password</label>
+              <input type="password" x-model="modal.profile.password.current" :disabled="!canEditProfileSection(modal.profile.employee, 'password')" class="w-full text-sm border border-gray-200 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 outline-none" />
+            </div>
+            <div>
+              <label class="block text-xs text-gray-500 mb-1">New password</label>
+              <input type="password" x-model="modal.profile.password.next" :disabled="!canEditProfileSection(modal.profile.employee, 'password')" class="w-full text-sm border border-gray-200 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 outline-none" />
+            </div>
+            <div>
+              <label class="block text-xs text-gray-500 mb-1">Confirm new password</label>
+              <input type="password" x-model="modal.profile.password.confirm" :disabled="!canEditProfileSection(modal.profile.employee, 'password')" class="w-full text-sm border border-gray-200 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 outline-none" />
+            </div>
+            <button type="submit" :disabled="!canEditProfileSection(modal.profile.employee, 'password')" class="px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:bg-gray-300 text-white text-sm font-medium rounded-lg transition-colors">Update password</button>
+          </form>
+          <div x-show="!canEditProfileSection(modal.profile.employee, 'password')" class="bg-amber-50 border border-amber-200 rounded-lg p-3 text-xs text-amber-700">
+            🔒 You can only view this section. Password change is only allowed for your own account.
+          </div>
+        </div>
+
+        <!-- SESSION HISTORY -->
+        <div x-show="modal.profile.activeSection === 'session'" class="space-y-4 fade-in">
+          <h3 class="text-lg font-semibold text-gray-800 mb-2">Session history</h3>
+          <p class="text-sm text-gray-600 mb-4">Recent activity for this account.</p>
+          <div class="bg-white border border-gray-200 rounded-xl overflow-hidden">
+            <table class="w-full text-sm">
+              <thead class="bg-gray-50">
+                <tr>
+                  <th class="text-left px-4 py-2 text-xs font-semibold text-gray-600">When</th>
+                  <th class="text-left px-4 py-2 text-xs font-semibold text-gray-600">Action</th>
+                  <th class="text-left px-4 py-2 text-xs font-semibold text-gray-600">By</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-gray-100">
+                <tr><td class="px-4 py-2 text-xs text-gray-500" x-text="formatDateTime(modal.profile.employee?.inviteDate)"></td><td class="px-4 py-2 text-xs">📨 Invited</td><td class="px-4 py-2 text-xs text-gray-600" x-text="modal.profile.employee?.role === 'Managing Director' ? 'System' : modal.profile.employee?.role"></td></tr>
+                <tr x-show="modal.profile.employee?.acceptDate"><td class="px-4 py-2 text-xs text-gray-500" x-text="formatDateTime(modal.profile.employee?.acceptDate)"></td><td class="px-4 py-2 text-xs">✅ Accepted</td><td class="px-4 py-2 text-xs text-gray-600" x-text="modal.profile.employee?.name"></td></tr>
+                <tr><td class="px-4 py-2 text-xs text-gray-500" x-text="formatDateTime(modal.profile.employee?.anniversary)"></td><td class="px-4 py-2 text-xs">🎉 Joined company</td><td class="px-4 py-2 text-xs text-gray-600">HR</td></tr>
+                <template x-for="log in activityLogs.filter(l => l.changedBy === modal.profile.employee?.name).slice(0, 5)" :key="log.timestamp">
+                  <tr>
+                    <td class="px-4 py-2 text-xs text-gray-500" x-text="formatDateTime(log.timestamp)"></td>
+                    <td class="px-4 py-2 text-xs"><span x-text="log.newStatus ? '🔄 ' + log.taskId + ' → ' + log.newStatus : '📝 ' + log.note"></span></td>
+                    <td class="px-4 py-2 text-xs text-gray-600" x-text="log.changedBy"></td>
+                  </tr>
+                </template>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+      </div>
+    </div>
+
+    <!-- Footer -->
+    <div class="px-6 py-3 border-t border-gray-100 flex items-center justify-between flex-shrink-0 bg-gray-50">
+      <div class="text-xs text-gray-500">
+        <span x-show="canEditEmployee(modal.profile.employee)">✓ You have edit access to this profile.</span>
+        <span x-show="!canEditEmployee(modal.profile.employee)">🔒 View only — only HR / Managing Director can edit other employees.</span>
+      </div>
+      <div class="flex gap-2">
+        <button type="button" @click="modal.open = false" class="px-4 py-2 text-gray-600 hover:text-gray-800 font-medium rounded-lg hover:bg-gray-100 transition-colors text-sm">Close</button>
+        <button type="button" @click="saveProfile()" :disabled="!canEditEmployee(modal.profile.employee)" class="px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:bg-gray-300 disabled:cursor-not-allowed text-white font-medium rounded-lg transition-colors text-sm">Save Changes</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Task Modal -->
+  <div x-show="modal.type === 'task'" class="bg-white rounded-2xl shadow-xl w-full max-w-2xl p-6 fade-in max-h-[90vh] overflow-y-auto">
+    <h3 class="text-lg font-semibold text-gray-800 mb-4" x-text="modal.mode === 'edit' ? 'Edit Task' : 'New Task'"></h3>
+    <form @submit.prevent="saveTask()" class="space-y-4">
+      <div>
+        <label class="block text-xs text-gray-500 mb-1">Task Description *</label>
+        <input type="text" x-model="modal.data.description" required class="w-full text-sm border border-gray-200 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 outline-none" placeholder="Describe the task...">
+      </div>
+      <div class="grid grid-cols-2 gap-3">
+        <div>
+          <label class="block text-xs text-gray-500 mb-1">Project *</label>
+          <select x-model="modal.data.project" required class="w-full text-sm border border-gray-200 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 outline-none">
+            <option value="">— Select —</option>
+            <template x-for="p in projects" :key="p.id">
+              <option :value="p.id" x-text="p.id + ' — ' + p.name"></option>
+            </template>
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs text-gray-500 mb-1">Owner *</label>
+          <select x-model="modal.data.owner" required class="w-full text-sm border border-gray-200 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 outline-none">
+            <option value="">— Select —</option>
+            <template x-for="emp in employees" :key="emp.id">
+              <option :value="emp.name" x-text="emp.name + ' (' + emp.role + ')'"></option>
+            </template>
+          </select>
+        </div>
+      </div>
+      <div class="grid grid-cols-2 gap-3">
+        <div>
+          <label class="block text-xs text-gray-500 mb-1">Assignee</label>
+          <select x-model="modal.data.assignee" class="w-full text-sm border border-gray-200 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 outline-none">
+            <option value="">— None —</option>
+            <template x-for="emp in acceptedEmployees()" :key="emp.id">
+              <option :value="emp.name" x-text="emp.name"></option>
+            </template>
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs text-gray-500 mb-1">Status</label>
+          <select x-model="modal.data.status" class="w-full text-sm border border-gray-200 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 outline-none">
+            <option value="Preparing">Preparing</option>
+            <option value="Work-in-Process">Work-in-Process</option>
+            <option value="Stuck">Stuck</option>
+            <option value="Done">Done</option>
+          </select>
+        </div>
+      </div>
+      <div class="grid grid-cols-3 gap-3">
+        <div>
+          <label class="block text-xs text-gray-500 mb-1">Due Date</label>
+          <input type="date" x-model="modal.data.dueDate" class="w-full text-sm border border-gray-200 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 outline-none">
+        </div>
+        <div>
+          <label class="block text-xs text-gray-500 mb-1">Timeline Start</label>
+          <input type="date" x-model="modal.data.timelineStart" class="w-full text-sm border border-gray-200 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 outline-none">
+        </div>
+        <div>
+          <label class="block text-xs text-gray-500 mb-1">Timeline End</label>
+          <input type="date" x-model="modal.data.timelineEnd" class="w-full text-sm border border-gray-200 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 outline-none">
+        </div>
+      </div>
+      <div class="grid grid-cols-2 gap-3">
+        <div>
+          <label class="block text-xs text-gray-500 mb-1">Dependent On (Task ID)</label>
+          <select x-model="modal.data.dependentOn" class="w-full text-sm border border-gray-200 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 outline-none">
+            <option value="">— None —</option>
+            <template x-for="t in tasks.filter(task => task.id !== modal.data.id)" :key="t.id">
+              <option :value="t.id" x-text="t.id + ' — ' + t.description.substring(0, 30)"></option>
+            </template>
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs text-gray-500 mb-1">Budget (THB)</label>
+          <input type="number" x-model="modal.data.budget" class="w-full text-sm border border-gray-200 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 outline-none" placeholder="0">
+        </div>
+      </div>
+      <div>
+        <label class="block text-xs text-gray-500 mb-1">Note</label>
+        <textarea x-model="modal.data.note" rows="2" class="w-full text-sm border border-gray-200 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 outline-none resize-none" placeholder="Any additional notes..."></textarea>
+      </div>
+      <div class="flex gap-3 pt-2">
+        <button type="submit" class="flex-1 bg-blue-600 hover:bg-blue-700 text-white font-medium py-2 rounded-lg transition-colors" x-text="modal.mode === 'edit' ? 'Save Changes' : 'Create Task'"></button>
+        <button type="button" @click="modal.open = false" class="px-4 py-2 text-gray-500 hover:text-gray-700 font-medium rounded-lg hover:bg-gray-50 transition-colors">Cancel</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Status Update Modal -->
+  <div x-show="modal.type === 'statusUpdate'" class="bg-white rounded-2xl shadow-xl w-full max-w-sm p-6 fade-in">
+    <h3 class="text-lg font-semibold text-gray-800 mb-4">Add Status Update</h3>
+    <p class="text-sm text-gray-600 mb-4">Task: <span class="font-medium" x-text="modal.task?.id"></span> — <span x-text="modal.task?.description?.substring(0, 40)"></span></p>
+    <form @submit.prevent="saveStatusUpdate()" class="space-y-4">
+      <div>
+        <label class="block text-xs text-gray-500 mb-1">Update text *</label>
+        <input type="text" x-model="modal.data.text" required class="w-full text-sm border border-gray-200 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 outline-none" placeholder="e.g., Waiting on materials from PLP">
+      </div>
+      <div class="flex gap-3 pt-2">
+        <button type="submit" class="flex-1 bg-blue-600 hover:bg-blue-700 text-white font-medium py-2 rounded-lg transition-colors">Add Update</button>
+        <button type="button" @click="modal.open = false" class="px-4 py-2 text-gray-500 hover:text-gray-700 font-medium rounded-lg hover:bg-gray-50 transition-colors">Cancel</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Project Modal -->
+  <div x-show="modal.type === 'project'" class="bg-white rounded-2xl shadow-xl w-full max-w-md p-6 fade-in">
+    <h3 class="text-lg font-semibold text-gray-800 mb-4" x-text="modal.mode === 'edit' ? 'Edit Project' : 'New Project'"></h3>
+    <form @submit.prevent="saveProject()" class="space-y-4">
+      <div>
+        <label class="block text-xs text-gray-500 mb-1">Project ID * (e.g., PRJ-005)</label>
+        <input type="text" x-model="modal.data.id" required :disabled="modal.mode === 'edit'" class="w-full text-sm border border-gray-200 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 outline-none disabled:bg-gray-100">
+      </div>
+      <div>
+        <label class="block text-xs text-gray-500 mb-1">Project Name *</label>
+        <input type="text" x-model="modal.data.name" required class="w-full text-sm border border-gray-200 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 outline-none">
+      </div>
+      <div>
+        <label class="block text-xs text-gray-500 mb-1">Project Manager *</label>
+        <select x-model="modal.data.manager" required class="w-full text-sm border border-gray-200 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 outline-none">
+          <option value="">— Select —</option>
+          <template x-for="emp in employees" :key="emp.id">
+            <option :value="emp.name" x-text="emp.name"></option>
+          </template>
+        </select>
+      </div>
+      <div class="grid grid-cols-2 gap-3">
+        <div>
+          <label class="block text-xs text-gray-500 mb-1">Start Date</label>
+          <input type="date" x-model="modal.data.startDate" class="w-full text-sm border border-gray-200 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 outline-none">
+        </div>
+        <div>
+          <label class="block text-xs text-gray-500 mb-1">End Date</label>
+          <input type="date" x-model="modal.data.endDate" class="w-full text-sm border border-gray-200 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 outline-none">
+        </div>
+      </div>
+      <div>
+        <label class="block text-xs text-gray-500 mb-1">Status</label>
+        <select x-model="modal.data.status" class="w-full text-sm border border-gray-200 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 outline-none">
+          <option value="Preparing">Preparing</option>
+          <option value="In Progress">In Progress</option>
+          <option value="Work-in-Process">Work-in-Process</option>
+          <option value="Completed">Completed</option>
+          <option value="On Hold">On Hold</option>
+        </select>
+      </div>
+      <div class="flex gap-3 pt-2">
+        <button type="submit" class="flex-1 bg-blue-600 hover:bg-blue-700 text-white font-medium py-2 rounded-lg transition-colors" x-text="modal.mode === 'edit' ? 'Save Changes' : 'Create Project'"></button>
+        <button type="button" @click="modal.open = false" class="px-4 py-2 text-gray-500 hover:text-gray-700 font-medium rounded-lg hover:bg-gray-50 transition-colors">Cancel</button>
+      </div>
+    </form>
+  </div>
+
+</div>
+</div> <!-- /x-data erpApp() -->
+
+<script>
+function erpApp() {
+  return {
+    // ─── State ───
+    currentView: 'dashboard',
+    navItems: [
+      { id: 'dashboard', label: 'Dashboard', icon: '🏠' },
+      { id: 'employees', label: 'Employees', icon: '👥' },
+      { id: 'tasks', label: 'Task Management', icon: '✅' },
+      { id: 'gantt', label: 'Gantt Chart', icon: '📊' },
+      { id: 'activity', label: 'Activity Log', icon: '📜' },
+      { id: 'settings', label: 'Settings', icon: '⚙️' },
+    ],
+
+    // ─── Data ───
+    projects: [],
+    employees: [],
+    tasks: [],
+    activityLogs: [],
+    settings: {
+      currentUser: '',
+    },
+    statusDefinitions: [
+      { value: 'Preparing', description: 'Task is queued; not yet started' },
+      { value: 'Work-in-Process', description: 'Task is actively being worked on' },
+      { value: 'Stuck', description: 'Task is blocked; needs intervention' },
+      { value: 'Done', description: 'Task completed successfully' },
+      { value: 'Locked', description: 'Waiting on Dependent On task' },
+    ],
+    columnToggles: [
+      { key: 'id', label: 'Task ID', visible: true },
+      { key: 'description', label: 'Description', visible: true },
+      { key: 'owner', label: 'Owner', visible: true },
+      { key: 'status', label: 'Status', visible: true },
+      { key: 'dueDate', label: 'Due Date', visible: true },
+      { key: 'assignee', label: 'Assignee', visible: true },
+      { key: 'timeline', label: 'Timeline', visible: true },
+      { key: 'dependentOn', label: 'Dependent On', visible: true },
+      { key: 'note', label: 'Note', visible: true },
+    ],
+
+    // ─── Filters ───
+    taskFilter: { project: '', owner: '', myTasks: false },
+    activityFilter: { project: '', user: '' },
+    ganttProject: '',
+
+    // ─── Modal ───
+    modal: {
+      open: false,
+      type: null, // 'employee' | 'task' | 'statusUpdate' | 'project' | 'profile'
+      mode: 'add', // 'add' | 'edit'
+      data: {},
+      task: null,
+      // Profile editor state
+      profile: {
+        employee: null,
+        activeSection: 'personal', // personal | working | notifications | language | password | session
+        notifications: { taskAssigned: true, statusChanged: true, weeklyDigest: false, mentions: true },
+      },
+    },
+
+    // Available roles for RBAC
+    roles: ['Managing Director', 'HR', 'Manager', 'Engineer', 'Foreman', 'Technician', 'Electrician', 'QA/QC', 'BD Lead', 'CEO'],
+    adminRoles: ['HR', 'Managing Director'],
+
+    // ─── Init ───
+    init() {
+      this.loadData();
+      if (this.projects.length === 0) this.seedSampleData();
+    },
+
+    // ─── Data Persistence ───
+    saveData() {
+      const data = {
+        projects: this.projects,
+        employees: this.employees,
+        tasks: this.tasks,
+        activityLogs: this.activityLogs,
+        settings: this.settings,
+        columnToggles: this.columnToggles,
+        version: 1,
+      };
+      localStorage.setItem('nestec_erp_data', JSON.stringify(data));
+    },
+
+    loadData() {
+      try {
+        const raw = localStorage.getItem('nestec_erp_data');
+        if (raw) {
+          const data = JSON.parse(raw);
+          this.projects = data.projects || [];
+          this.employees = (data.employees || []).map(e => ({
+            workingStatus: 'Available',
+            notifications: { taskAssigned: true, statusChanged: true, weeklyDigest: false, mentions: true },
+            ...e,
+          }));
+          this.tasks = data.tasks || [];
+          this.activityLogs = data.activityLogs || [];
+          this.settings = data.settings || { currentUser: '' };
+          this.columnToggles = data.columnToggles || this.columnToggles;
+        }
+      } catch (e) {
+        console.warn('Failed to load data:', e);
+      }
+    },
+
+    exportData() {
+      const data = {
+        projects: this.projects,
+        employees: this.employees,
+        tasks: this.tasks,
+        activityLogs: this.activityLogs,
+        settings: this.settings,
+        columnToggles: this.columnToggles,
+        exportedAt: new Date().toISOString(),
+        version: 1,
+      };
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'nestec-erp-backup-' + new Date().toISOString().slice(0, 10) + '.json';
+      a.click();
+      URL.revokeObjectURL(url);
+    },
+
+    importData(event) {
+      const file = event.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        try {
+          const data = JSON.parse(e.target.result);
+          if (data.projects) this.projects = data.projects;
+          if (data.employees) this.employees = data.employees;
+          if (data.tasks) this.tasks = data.tasks;
+          if (data.activityLogs) this.activityLogs = data.activityLogs;
+          if (data.settings) this.settings = data.settings;
+          if (data.columnToggles) this.columnToggles = data.columnToggles;
+          this.saveData();
+          alert('Data imported successfully!');
+        } catch (err) {
+          alert('Failed to import: ' + err.message);
+        }
+      };
+      reader.readAsText(file);
+      event.target.value = '';
+    },
+
+    // ─── Seed Sample Data ───
+    seedSampleData() {
+      this.projects = [
+        { id: 'PRJ-001', name: 'NESTEC Shining Solar', manager: 'Pratch Kottanu', startDate: '2026-06-01', endDate: '2026-12-31', status: 'In Progress' },
+        { id: 'PRJ-002', name: 'Bhumibol FPV Subcontract', manager: 'Varayut Sriprasert', startDate: '2026-07-15', endDate: '2027-03-31', status: 'Preparing' },
+        { id: 'PRJ-003', name: 'Atlas Posthotel Solar', manager: 'Michael NESTEC', startDate: '2026-07-01', endDate: '2026-10-31', status: 'Work-in-Process' },
+        { id: 'PRJ-004', name: 'Srinagarind FPV Pipeline', manager: 'Pratch Kottanu', startDate: '2026-09-01', endDate: '2027-06-30', status: 'Preparing' },
+      ];
+      this.employees = [
+        { id: 'EMP-001', name: 'Pratch Kottanu', email: 'pratch.k@nesteccorp.com', role: 'Managing Director', jobTitle: 'CEO', phone: '+66 83 415 3091', mobile: '+66 83 415 3091', location: 'Bangkok, Thailand', birthday: '1985-04-12', anniversary: '2026-06-01', workSchedule: 'Full-time', avatarColor: '#E11D48', workingStatus: 'Available', project: 'PRJ-001', status: 'Accepted', inviteDate: '2026-06-01', acceptDate: '2026-06-01', notifications: { taskAssigned: true, statusChanged: true, weeklyDigest: true, mentions: true }, language: 'th-TH', region: 'TH' },
+        { id: 'EMP-002', name: 'Varayut Sriprasert', email: 'varayut.s@nesteccorp.com', role: 'BD Lead', jobTitle: 'BD Lead / Bid Coordinator', phone: '+66 2 126 0326', mobile: '', location: 'Bangkok, Thailand', birthday: '1990-08-22', anniversary: '2026-07-11', workSchedule: 'Full-time', avatarColor: '#2563EB', workingStatus: 'Busy', project: 'PRJ-002', status: 'Accepted', inviteDate: '2026-07-10', acceptDate: '2026-07-11', notifications: { taskAssigned: true, statusChanged: true, weeklyDigest: false, mentions: true }, language: 'th-TH', region: 'TH' },
+        { id: 'EMP-003', name: 'Michael NESTEC', email: 'michael@nesteccorp.com', role: 'Engineer', jobTitle: 'Solar Project Engineer', phone: '', mobile: '', location: 'Bangkok, Thailand', birthday: '', anniversary: '2026-07-01', workSchedule: 'Full-time', avatarColor: '#0EA5E9', workingStatus: 'Available', project: 'PRJ-003', status: 'Accepted', inviteDate: '2026-07-01', acceptDate: '2026-07-01', notifications: { taskAssigned: true, statusChanged: true, weeklyDigest: true, mentions: true }, language: 'th-TH', region: 'TH' },
+        { id: 'EMP-004', name: 'Anan Wongchai', email: 'anan.w@nesteccorp.com', role: 'Foreman', jobTitle: 'Site Foreman', phone: '', mobile: '', location: 'Surat Thani, Thailand', birthday: '', anniversary: '', workSchedule: 'Full-time', avatarColor: '#16A34A', workingStatus: 'Away', project: 'PRJ-001', status: 'Invited', inviteDate: '2026-07-15', acceptDate: null, notifications: { taskAssigned: true, statusChanged: false, weeklyDigest: false, mentions: true }, language: 'th-TH', region: 'TH' },
+        { id: 'EMP-005', name: 'Suda Petchsawang', email: 'suda.p@nesteccorp.com', role: 'Engineer', jobTitle: 'Structural Engineer', phone: '', mobile: '', location: 'Bangkok, Thailand', birthday: '', anniversary: '', workSchedule: 'Full-time', avatarColor: '#9333EA', workingStatus: 'Available', project: 'PRJ-001', status: 'Invited', inviteDate: '2026-07-18', acceptDate: null, notifications: { taskAssigned: true, statusChanged: true, weeklyDigest: false, mentions: true }, language: 'th-TH', region: 'TH' },
+        { id: 'EMP-006', name: 'Pongsakorn Khunmuang', email: 'pongsakorn.k@nesteccorp.com', role: 'Technician', jobTitle: 'Solar Technician', phone: '', mobile: '', location: 'Tak, Thailand', birthday: '', anniversary: '', workSchedule: 'Full-time', avatarColor: '#EA580C', workingStatus: 'Do not disturb', project: 'PRJ-002', status: 'Invited', inviteDate: '2026-07-20', acceptDate: null, notifications: { taskAssigned: true, statusChanged: false, weeklyDigest: false, mentions: true }, language: 'th-TH', region: 'TH' },
+        { id: 'EMP-007', name: 'Niran Somchai', email: 'niran.s@nesteccorp.com', role: 'Electrician', jobTitle: 'Master Electrician', phone: '', mobile: '', location: 'Bangkok, Thailand', birthday: '', anniversary: '', workSchedule: 'Full-time', avatarColor: '#DC2626', workingStatus: 'Available', project: 'PRJ-003', status: 'Accepted', inviteDate: '2026-07-05', acceptDate: '2026-07-06', notifications: { taskAssigned: true, statusChanged: true, weeklyDigest: true, mentions: true }, language: 'th-TH', region: 'TH' },
+        { id: 'EMP-008', name: 'Kanchana Lek', email: 'kanchana.l@nesteccorp.com', role: 'HR', jobTitle: 'HR Manager', phone: '', mobile: '', location: 'Bangkok, Thailand', birthday: '', anniversary: '', workSchedule: 'Full-time', avatarColor: '#DB2777', workingStatus: 'Available', project: 'PRJ-003', status: 'Invited', inviteDate: '2026-07-22', acceptDate: null, notifications: { taskAssigned: true, statusChanged: true, weeklyDigest: true, mentions: true }, language: 'th-TH', region: 'TH' },
+      ];
+      const now = new Date();
+      const ts = (offset) => new Date(now.getTime() - offset * 86400000).toISOString();
+      this.tasks = [
+        { id: 'T-001', description: 'Site survey + soil test report', owner: 'Pratch Kottanu', status: 'Done', dueDate: '2026-06-15', assignee: 'Anan Wongchai', timelineStart: '2026-06-01', timelineEnd: '2026-06-15', dependentOn: '', note: 'Survey completed', project: 'PRJ-001', parentId: null, checked: true, indent: 0, budget: 250000, statusLog: [{ timestamp: ts(45), text: '→ Done (Pratch)' }] },
+        { id: 'T-002', description: 'Coordinate with PLP team', owner: 'Pratch Kottanu', status: 'Done', dueDate: '2026-06-10', assignee: 'Suda Petchsawang', timelineStart: '2026-06-05', timelineEnd: '2026-06-10', dependentOn: 'T-001', note: 'Wait for T-001 done', project: 'PRJ-001', parentId: 'T-001', checked: true, indent: 1, budget: 80000, statusLog: [{ timestamp: ts(44), text: '→ Done' }] },
+        { id: 'T-003', description: 'Procure C-Channel + Concrete Pile', owner: 'Varayut Sriprasert', status: 'Work-in-Process', dueDate: '2026-07-30', assignee: 'Pongsakorn Khunmuang', timelineStart: '2026-07-01', timelineEnd: '2026-07-30', dependentOn: '', note: 'Quote received from PLP', project: 'PRJ-001', parentId: null, checked: false, indent: 0, budget: 1200000, statusLog: [{ timestamp: ts(10), text: '→ Work-in-Process (Varayut)' }] },
+        { id: 'T-004', description: 'Sign PLP supply contract', owner: 'Varayut Sriprasert', status: 'Locked', dueDate: '2026-07-25', assignee: 'Varayut Sriprasert', timelineStart: '2026-07-18', timelineEnd: '2026-07-25', dependentOn: 'T-003', note: 'Legal review pending', project: 'PRJ-001', parentId: 'T-003', checked: false, indent: 1, budget: 0, statusLog: [{ timestamp: ts(5), text: 'Locked: waiting on T-003' }] },
+        { id: 'T-005', description: 'Module installation (33×2 array)', owner: 'Anan Wongchai', status: 'Preparing', dueDate: '2026-08-15', assignee: 'Anan Wongchai', timelineStart: '2026-08-01', timelineEnd: '2026-08-15', dependentOn: 'T-003', note: 'Need materials on-site', project: 'PRJ-001', parentId: null, checked: false, indent: 0, budget: 2500000, statusLog: [] },
+        { id: 'T-006', description: 'DC wiring + string combiner', owner: 'Niran Somchai', status: 'Preparing', dueDate: '2026-08-30', assignee: 'Niran Somchai', timelineStart: '2026-08-16', timelineEnd: '2026-08-30', dependentOn: 'T-005', note: 'After modules installed', project: 'PRJ-001', parentId: null, checked: false, indent: 0, budget: 800000, statusLog: [] },
+        { id: 'T-007', description: 'Inverter + AC commissioning', owner: 'Kanchana Lek', status: 'Locked', dueDate: '2026-09-15', assignee: 'Michael NESTEC', timelineStart: '2026-09-01', timelineEnd: '2026-09-15', dependentOn: 'T-006', note: 'QA needed', project: 'PRJ-001', parentId: null, checked: false, indent: 0, budget: 1500000, statusLog: [] },
+        { id: 'T-008', description: 'Final handover + EGAT inspection', owner: 'Pratch Kottanu', status: 'Locked', dueDate: '2026-09-30', assignee: 'Michael NESTEC', timelineStart: '2026-09-16', timelineEnd: '2026-09-30', dependentOn: 'T-007', note: '', project: 'PRJ-001', parentId: null, checked: false, indent: 0, budget: 500000, statusLog: [] },
+        { id: 'T-009', description: 'Bid submission preparation (EGAT)', owner: 'Varayut Sriprasert', status: 'Work-in-Process', dueDate: '2026-07-14', assignee: 'Varayut Sriprasert', timelineStart: '2026-07-01', timelineEnd: '2026-07-14', dependentOn: '', note: 'Tender doc received', project: 'PRJ-002', parentId: null, checked: false, indent: 0, budget: 350000, statusLog: [] },
+        { id: 'T-010', description: 'Pricing model + risk schedule', owner: 'Varayut Sriprasert', status: 'Work-in-Process', dueDate: '2026-07-13', assignee: 'Pratch Kottanu', timelineStart: '2026-07-05', timelineEnd: '2026-07-13', dependentOn: 'T-009', note: 'Use Vietnam PPA template', project: 'PRJ-002', parentId: 'T-009', checked: false, indent: 1, budget: 0, statusLog: [] },
+        { id: 'T-011', description: 'Mobilization plan (FPV crew)', owner: 'Pratch Kottanu', status: 'Stuck', dueDate: '2026-07-25', assignee: 'Pongsakorn Khunmuang', timelineStart: '2026-07-15', timelineEnd: '2026-07-25', dependentOn: '', note: 'Waiting on bid result', project: 'PRJ-002', parentId: null, checked: false, indent: 0, budget: 200000, statusLog: [] },
+        { id: 'T-012', description: 'Bid bond + parent guarantee prep', owner: 'Varayut Sriprasert', status: 'Locked', dueDate: '2026-07-14', assignee: 'Pratch Kottanu', timelineStart: '2026-07-10', timelineEnd: '2026-07-14', dependentOn: 'T-009', note: 'Bank coordination needed', project: 'PRJ-002', parentId: null, checked: false, indent: 0, budget: 800000, statusLog: [] },
+        { id: 'T-013', description: 'Post-award: contract negotiation', owner: 'Pratch Kottanu', status: 'Locked', dueDate: '2026-08-30', assignee: 'Varayut Sriprasert', timelineStart: '2026-08-15', timelineEnd: '2026-08-30', dependentOn: 'T-009', note: 'After bid result', project: 'PRJ-002', parentId: null, checked: false, indent: 0, budget: 0, statusLog: [] },
+        { id: 'T-014', description: 'Subcontractor pre-qualification', owner: 'Pratch Kottanu', status: 'Locked', dueDate: '2026-09-15', assignee: 'Michael NESTEC', timelineStart: '2026-09-01', timelineEnd: '2026-09-15', dependentOn: 'T-013', note: '', project: 'PRJ-002', parentId: null, checked: false, indent: 0, budget: 0, statusLog: [] },
+        { id: 'T-015', description: 'Site survey + shading analysis', owner: 'Michael NESTEC', status: 'Done', dueDate: '2026-07-10', assignee: 'Niran Somchai', timelineStart: '2026-07-01', timelineEnd: '2026-07-10', dependentOn: '', note: 'Shading 12% — workable', project: 'PRJ-003', parentId: null, checked: true, indent: 0, budget: 95000, statusLog: [] },
+        { id: 'T-016', description: 'Module selection + BoM', owner: 'Michael NESTEC', status: 'Work-in-Process', dueDate: '2026-07-25', assignee: 'Kanchana Lek', timelineStart: '2026-07-11', timelineEnd: '2026-07-25', dependentOn: 'T-015', note: 'Awaiting client preference', project: 'PRJ-003', parentId: null, checked: false, indent: 0, budget: 250000, statusLog: [] },
+        { id: 'T-017', description: 'Mounting structure design', owner: 'Michael NESTEC', status: 'Preparing', dueDate: '2026-08-05', assignee: 'Suda Petchsawang', timelineStart: '2026-07-26', timelineEnd: '2026-08-05', dependentOn: 'T-016', note: 'Roof loading check', project: 'PRJ-003', parentId: null, checked: false, indent: 0, budget: 350000, statusLog: [] },
+        { id: 'T-018', description: 'Permit application (PEA)', owner: 'Varayut Sriprasert', status: 'Locked', dueDate: '2026-08-30', assignee: 'Varayut Sriprasert', timelineStart: '2026-08-20', timelineEnd: '2026-08-30', dependentOn: 'T-017', note: 'PEA approval needed', project: 'PRJ-003', parentId: null, checked: false, indent: 0, budget: 150000, statusLog: [] },
+        { id: 'T-019', description: 'Installation + commissioning', owner: 'Anan Wongchai', status: 'Locked', dueDate: '2026-09-30', assignee: 'Anan Wongchai', timelineStart: '2026-09-15', timelineEnd: '2026-09-30', dependentOn: 'T-018', note: '', project: 'PRJ-003', parentId: null, checked: false, indent: 0, budget: 1800000, statusLog: [] },
+      ];
+      this.activityLogs = [
+        { timestamp: new Date().toISOString(), taskId: 'T-003', project: 'PRJ-001', oldStatus: 'Preparing', newStatus: 'Work-in-Process', changedBy: 'Varayut Sriprasert', note: 'Started procurement' },
+        { timestamp: new Date(Date.now() - 86400000).toISOString(), taskId: 'T-015', project: 'PRJ-003', oldStatus: 'Work-in-Process', newStatus: 'Done', changedBy: 'Michael NESTEC', note: 'Survey completed' },
+        { timestamp: new Date(Date.now() - 172800000).toISOString(), taskId: 'T-011', project: 'PRJ-002', oldStatus: 'Preparing', newStatus: 'Stuck', changedBy: 'Pratch Kottanu', note: 'Waiting on EGAT bid result' },
+        { timestamp: new Date(Date.now() - 259200000).toISOString(), taskId: 'T-001', project: 'PRJ-001', oldStatus: 'Work-in-Process', newStatus: 'Done', changedBy: 'Pratch Kottanu', note: 'Survey approved' },
+      ];
+      this.saveData();
+    },
+
+    // ─── Computed / Stats ───
+    get stats() {
+      const totalProjects = this.projects.length;
+      const totalTasks = this.tasks.length;
+      const tasksDone = this.tasks.filter(t => t.status === 'Done').length;
+      const totalEmployees = this.employees.length;
+      const acceptedEmployees = this.employees.filter(e => e.status === 'Accepted').length;
+      const completionRate = totalTasks > 0 ? Math.round(tasksDone / totalTasks * 100) : 0;
+      return { totalProjects, totalTasks, tasksDone, totalEmployees, acceptedEmployees, completionRate };
+    },
+
+    // ─── Helpers ───
+    greeting() {
+      const h = new Date().getHours();
+      if (h < 12) return 'Morning';
+      if (h < 17) return 'Afternoon';
+      return 'Evening';
+    },
+
+    currentUserInitials() {
+      if (!this.settings.currentUser) return '?';
+      return this.settings.currentUser.split(' ').map(n => n[0]).join('').substring(0, 2).toUpperCase();
+    },
+
+    // ─── RBAC (Role-Based Access Control) ───
+    // Returns the current logged-in user's role, or null if no user selected
+    get currentUserRole() {
+      const me = this.employees.find(e => e.name === this.settings.currentUser);
+      return me ? me.role : null;
+    },
+
+    // RBAC: Can current user edit a target employee?
+    // Yes if: target is self, OR current user is HR/MD
+    canEditEmployee(targetEmp) {
+      if (!targetEmp) return false;
+      if (!this.settings.currentUser) return false;
+      // HR or Managing Director can edit anyone
+      if (this.adminRoles.includes(this.currentUserRole)) return true;
+      // Otherwise, only edit self
+      return targetEmp.name === this.settings.currentUser;
+    },
+
+    // RBAC: Can current user edit a specific section of the profile?
+    // self-edit limited sections: personal, working, notifications, language, password
+    // HR/MD can edit ALL sections of any employee
+    canEditProfileSection(targetEmp, section) {
+      if (!this.canEditEmployee(targetEmp)) return false;
+      // HR/MD: edit everything
+      if (this.adminRoles.includes(this.currentUserRole)) return true;
+      // Self-edit: these 5 sections (working is allowed since user controls own presence)
+      const selfAllowed = ['personal', 'working', 'notifications', 'language', 'password'];
+      return selfAllowed.includes(section);
+    },
+
+    // Get the current logged-in employee record
+    get currentUserEmp() {
+      return this.employees.find(e => e.name === this.settings.currentUser);
+    },
+
+    // Get initials with color for an employee
+    empInitials(emp) {
+      if (!emp) return '?';
+      return emp.name.split(' ').map(n => n[0]).join('').substring(0, 2).toUpperCase();
+    },
+
+    empAvatarStyle(emp) {
+      if (!emp) return 'background:#9ca3af';
+      return 'background:' + (emp.avatarColor || '#9ca3af');
+    },
+
+    // Is the profile editor being viewed by HR/MD for someone else?
+    isEditingOther(targetEmp) {
+      return targetEmp && targetEmp.name !== this.settings.currentUser;
+    },
+
+    // ─── Working Status helpers ───
+    workingStatusOptions: [
+      { id: 'available', label: 'Available', color: 'bg-green-500', dotColor: '#22C55E', emoji: '🟢' },
+      { id: 'busy', label: 'Busy', color: 'bg-red-500', dotColor: '#EF4444', emoji: '🔴' },
+      { id: 'away', label: 'Away', color: 'bg-yellow-500', dotColor: '#EAB308', emoji: '🟡' },
+      { id: 'dnd', label: 'Do not disturb', color: 'bg-red-700', dotColor: '#B91C1C', emoji: '⛔' },
+      { id: 'off', label: 'Appear offline', color: 'bg-gray-400', dotColor: '#9CA3AF', emoji: '⚫' },
+    ],
+
+    getWorkingStatusOpt(emp) {
+      if (!emp) return this.workingStatusOptions[0];
+      const opt = this.workingStatusOptions.find(o => o.label === emp.workingStatus);
+      return opt || this.workingStatusOptions[0];
+    },
+
+    getWorkingStatusColor(emp) {
+      return this.getWorkingStatusOpt(emp).dotColor;
+    },
+
+    // Set working status for the employee being edited in the profile modal
+    setWorkingStatus(statusId) {
+      const opt = this.workingStatusOptions.find(o => o.id === statusId);
+      if (!opt || !this.modal.profile.employee) return;
+      if (!this.canEditProfileSection(this.modal.profile.employee, 'working')) return;
+      this.modal.profile.employee.workingStatus = opt.label;
+      // Auto-save working status immediately (no need to click Save)
+      const idx = this.employees.findIndex(e => e.id === this.modal.profile.employee.id);
+      if (idx >= 0) {
+        const oldStatus = this.employees[idx].workingStatus;
+        this.employees[idx].workingStatus = opt.label;
+        // Audit log
+        this.activityLogs.unshift({
+          timestamp: new Date().toISOString(),
+          taskId: '',
+          project: '',
+          oldStatus: '',
+          newStatus: '',
+          changedBy: this.settings.currentUser || 'Unknown',
+          note: this.modal.profile.employee.name + ' working status: ' + (oldStatus || 'None') + ' → ' + opt.label,
+        });
+        this.saveData();
+      }
+    },
+
+    get currentNavItem() {
+      return this.navItems.find(n => n.id === this.currentView);
+    },
+
+    formatDate(d) {
+      if (!d) return '—';
+      return new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+    },
+
+    formatDateTime(d) {
+      if (!d) return '—';
+      const dt = new Date(d);
+      return dt.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) + ' ' +
+             dt.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+    },
+
+    getStatusClass(status) {
+      const map = {
+        'Preparing': 'status-preparing',
+        'Work-in-Process': 'status-wip',
+        'Stuck': 'status-stuck',
+        'Done': 'status-done',
+        'Locked': 'status-locked',
+        'Invited': 'status-invited',
+        'Accepted': 'status-accepted',
+      };
+      return map[status] || 'status-preparing';
+    },
+
+    getStatusGanttClass(status) {
+      const map = {
+        'Preparing': 'bg-gray-300',
+        'Work-in-Process': 'bg-orange-400',
+        'Stuck': 'bg-red-400',
+        'Done': 'bg-green-500',
+        'Locked': 'bg-gray-400',
+      };
+      return map[status] || 'bg-gray-300';
+    },
+
+    getProjectStatusClass(status) {
+      const map = {
+        'Preparing': 'bg-gray-100 text-gray-600',
+        'In Progress': 'bg-blue-50 text-blue-700',
+        'Work-in-Process': 'bg-orange-50 text-orange-700',
+        'Completed': 'bg-green-50 text-green-700',
+        'On Hold': 'bg-yellow-50 text-yellow-700',
+      };
+      return map[status] || 'bg-gray-100 text-gray-600';
+    },
+
+    getProjectProgress(projectId) {
+      const projectTasks = this.tasks.filter(t => t.project === projectId);
+      if (projectTasks.length === 0) return 0;
+      const done = projectTasks.filter(t => t.status === 'Done').length;
+      return Math.round(done / projectTasks.length * 100);
+    },
+
+    getProjectTaskCount(projectId) {
+      return this.tasks.filter(t => t.project === projectId).length;
+    },
+
+    getProjectTasksDone(projectId) {
+      return this.tasks.filter(t => t.project === projectId && t.status === 'Done').length;
+    },
+
+    isOverdue(task) {
+      if (!task.dueDate || task.status === 'Done') return false;
+      return new Date(task.dueDate) < new Date();
+    },
+
+    // ─── Employee Actions ───
+    openModal(type, data = null) {
+      this.modal.type = type;
+      this.modal.open = true;
+      if (type === 'employee') {
+        this.modal.mode = data ? 'edit' : 'add';
+        this.modal.data = data ? { ...data } : { id: '', name: '', email: '', role: '', jobTitle: '', phone: '', mobile: '', location: '', birthday: '', anniversary: '', workSchedule: 'Full-time', avatarColor: '#6B7280', workingStatus: 'Available', project: '', status: 'Invited', inviteDate: new Date().toISOString().slice(0, 10), acceptDate: null, notifications: { taskAssigned: true, statusChanged: true, weeklyDigest: false, mentions: true }, language: 'th-TH', region: 'TH' };
+        if (!data) this.modal.data.id = 'EMP-' + String(this.employees.length + 1).padStart(3, '0');
+      } else if (type === 'profile') {
+        // Teams-style Profile Editor
+        this.modal.mode = 'edit';
+        this.modal.profile.employee = data ? { ...data } : null;
+        this.modal.profile.activeSection = 'personal';
+        this.modal.profile.notifications = data.notifications ? { ...data.notifications } : { taskAssigned: true, statusChanged: true, weeklyDigest: false, mentions: true };
+        // Password change (not persisted, demo only)
+        this.modal.profile.password = { current: '', next: '', confirm: '' };
+      } else if (type === 'task') {
+        this.modal.mode = data ? 'edit' : 'add';
+        this.modal.data = data ? { ...data } : { id: '', description: '', owner: '', status: 'Preparing', dueDate: '', assignee: '', timelineStart: '', timelineEnd: '', dependentOn: '', note: '', project: '', parentId: null, checked: false, indent: 0, budget: 0, statusLog: [] };
+        if (!data) this.modal.data.id = 'T-' + String(this.tasks.length + 1).padStart(3, '0');
+      } else if (type === 'statusUpdate') {
+        this.modal.task = data;
+        this.modal.data = { text: '' };
+      } else if (type === 'project') {
+        this.modal.mode = data ? 'edit' : 'add';
+        this.modal.data = data ? { ...data } : { id: '', name: '', manager: '', startDate: '', endDate: '', status: 'Preparing' };
+      }
+    },
+
+    editEmployee(emp) { this.openModal('profile', emp); },
+
+    // Legacy quick-edit (for backward compat)
+    editEmployeeLegacy(emp) { this.openModal('employee', emp); },
+
+    // Save profile editor changes
+    saveProfile() {
+      const target = this.modal.profile.employee;
+      if (!target) return;
+      const idx = this.employees.findIndex(e => e.id === target.id);
+      if (idx < 0) return;
+      // Apply notifications
+      target.notifications = { ...this.modal.profile.notifications };
+      // Compute audit log of changes
+      const old = this.employees[idx];
+      const changes = [];
+      const fieldsToTrack = ['name', 'email', 'phone', 'mobile', 'location', 'jobTitle', 'role', 'project', 'language', 'region', 'birthday', 'anniversary', 'workSchedule'];
+      for (const f of fieldsToTrack) {
+        const oldVal = old[f] || '';
+        const newVal = target[f] || '';
+        if (oldVal !== newVal) {
+          changes.push(f + ': "' + oldVal + '" → "' + newVal + '"');
+        }
+      }
+      // Notifications changes
+      for (const k of Object.keys(target.notifications)) {
+        if ((old.notifications || {})[k] !== target.notifications[k]) {
+          changes.push('notif.' + k + ': ' + ((old.notifications || {})[k] ? 'ON' : 'OFF') + ' → ' + (target.notifications[k] ? 'ON' : 'OFF'));
+        }
+      }
+      // Save the whole employee record
+      this.employees[idx] = { ...target };
+      // Log the change
+      if (changes.length > 0) {
+        const byAdmin = target.name !== this.settings.currentUser;
+        this.activityLogs.unshift({
+          timestamp: new Date().toISOString(),
+          taskId: '',
+          project: '',
+          oldStatus: '',
+          newStatus: '',
+          changedBy: this.settings.currentUser || 'Unknown',
+          note: (byAdmin ? '✏️ [Admin edit] ' : '✏️ ') + target.name + ' — ' + changes.join('; '),
+        });
+      }
+      this.saveData();
+      this.modal.open = false;
+    },
+
+    // Reset password (demo only — logs a message, no real auth)
+    changePassword() {
+      const p = this.modal.profile.password;
+      const target = this.modal.profile.employee;
+      if (!p.current || !p.next || !p.confirm) {
+        alert('Please fill all password fields.');
+        return;
+      }
+      if (p.next !== p.confirm) {
+        alert('New password and confirmation do not match.');
+        return;
+      }
+      if (p.next.length < 6) {
+        alert('Password must be at least 6 characters.');
+        return;
+      }
+      alert('Password updated for ' + target.name + ' (demo mode — not persisted to server).');
+      p.current = ''; p.next = ''; p.confirm = '';
+      this.modal.profile.activeSection = 'personal';
+    },
+
+    saveEmployee() {
+      const data = this.modal.data;
+      if (this.modal.mode === 'edit') {
+        const idx = this.employees.findIndex(e => e.id === data.id);
+        if (idx >= 0) {
+          this.employees[idx] = { ...data };
+        }
+      } else {
+        this.employees.push({ ...data, inviteDate: data.inviteDate || new Date().toISOString().slice(0, 10), acceptDate: data.status === 'Accepted' ? new Date().toISOString().slice(0, 10) : null });
+      }
+      this.saveData();
+      this.modal.open = false;
+    },
+
+    deleteEmployee(id) {
+      if (!confirm('Delete employee ' + id + '?')) return;
+      this.employees = this.employees.filter(e => e.id !== id);
+      this.saveData();
+    },
+
+    acceptedEmployees() {
+      return this.employees.filter(e => e.status === 'Accepted');
+    },
+
+    // ─── Task Actions ───
+    editTask(task) { this.openModal('task', task); },
+
+    addSubTask(parent) {
+      const children = this.tasks.filter(t => t.parentId === parent.id);
+      this.openModal('task', {
+        description: '',
+        owner: parent.owner,
+        status: 'Preparing',
+        dueDate: '',
+        assignee: '',
+        timelineStart: '',
+        timelineEnd: '',
+        dependentOn: '',
+        note: '',
+        project: parent.project,
+        parentId: parent.id,
+        checked: false,
+        indent: (parent.indent || 0) + 1,
+        budget: 0,
+        statusLog: [],
+      });
+      // Set new ID
+      this.modal.data.id = parent.id + '.' + String(children.length + 1);
+    },
+
+    saveTask() {
+      const data = this.modal.data;
+      if (this.modal.mode === 'edit') {
+        const idx = this.tasks.findIndex(t => t.id === data.id);
+        if (idx >= 0) {
+          this.tasks[idx] = { ...data };
+        }
+      } else {
+        // Apply dependent-on lock logic
+        if (data.dependentOn) {
+          const depTask = this.tasks.find(t => t.id === data.dependentOn);
+          if (depTask && depTask.status !== 'Done') {
+            data.status = 'Locked';
+          }
+        }
+        this.tasks.push({ ...data });
+      }
+      this.saveData();
+      this.modal.open = false;
+    },
+
+    deleteTask(id) {
+      if (!confirm('Delete task ' + id + '? Sub-tasks will be orphaned.')) return;
+      this.tasks = this.tasks.filter(t => t.id !== id);
+      this.saveData();
+    },
+
+    onStatusChange(task) {
+      // Check dependent-on lock
+      if (task.dependentOn) {
+        const depTask = this.tasks.find(t => t.id === task.dependentOn);
+        if (depTask && depTask.status !== 'Done') {
+          task.status = 'Locked';
+          this.saveData();
+          return;
+        }
+      }
+      // Auto-unlock when prerequisite is done
+      if (task.status === 'Locked' && task.dependentOn) {
+        const depTask = this.tasks.find(t => t.id === task.dependentOn);
+        if (depTask && depTask.status === 'Done') {
+          task.status = 'Preparing';
+        }
+      }
+      // Log the change
+      const now = new Date().toISOString();
+      if (!task.statusLog) task.statusLog = [];
+      task.statusLog.push({ timestamp: now, text: '→ ' + task.status + ' (' + (this.settings.currentUser || 'Unknown') + ')' });
+      // Activity log
+      const prevStatus = task.statusLog.length > 1 ? task.statusLog[task.statusLog.length - 2]?.text?.replace('→ ', '').split(' ')[0] : 'Created';
+      this.activityLogs.unshift({
+        timestamp: now,
+        taskId: task.id,
+        project: task.project,
+        oldStatus: prevStatus,
+        newStatus: task.status,
+        changedBy: this.settings.currentUser || 'Unknown',
+        note: '',
+      });
+      this.saveData();
+    },
+
+    saveStatusUpdate() {
+      if (!this.modal.task || !this.modal.data.text) return;
+      const now = new Date().toISOString();
+      if (!this.modal.task.statusLog) this.modal.task.statusLog = [];
+      this.modal.task.statusLog.push({ timestamp: now, text: this.modal.data.text });
+      this.activityLogs.unshift({
+        timestamp: now,
+        taskId: this.modal.task.id,
+        project: this.modal.task.project,
+        oldStatus: '',
+        newStatus: '',
+        changedBy: this.settings.currentUser || 'Unknown',
+        note: this.modal.data.text,
+      });
+      this.saveData();
+      this.modal.open = false;
+    },
+
+    canChangeStatus(task) {
+      if (!task.owner) return false;
+      return task.owner === this.settings.currentUser;
+    },
+
+    filteredTasks() {
+      let result = this.tasks;
+      if (this.taskFilter.project) result = result.filter(t => t.project === this.taskFilter.project);
+      if (this.taskFilter.owner) result = result.filter(t => t.owner === this.taskFilter.owner);
+      if (this.taskFilter.myTasks && this.settings.currentUser) {
+        result = result.filter(t => t.owner === this.settings.currentUser);
+      }
+      return result.sort((a, b) => {
+        if (a.project !== b.project) return a.project.localeCompare(b.project);
+        return a.id.localeCompare(b.id);
+      });
+    },
+
+    uniqueOwners() {
+      return [...new Set(this.tasks.map(t => t.owner).filter(Boolean))];
+    },
+
+    // ─── Gantt ───
+    ganttWeeks() {
+      const now = new Date();
+      const weeks = [];
+      for (let w = -4; w < 16; w++) {
+        const start = new Date(now);
+        start.setDate(start.getDate() + w * 7);
+        const days = [];
+        for (let d = 0; d < 7; d++) {
+          const day = new Date(start);
+          day.setDate(day.getDate() + d);
+          days.push(day.getDate());
+        }
+        weeks.push({
+          start: start.toISOString().slice(0, 10),
+          label: start.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' }),
+          days,
+        });
+      }
+      return weeks;
+    },
+
+    filteredGanttTasks() {
+      let result = this.tasks;
+      if (this.ganttProject) result = result.filter(t => t.project === this.ganttProject);
+      // Sort by project then ID
+      return result.sort((a, b) => {
+        if (a.project !== b.project) return a.project.localeCompare(b.project);
+        return a.id.localeCompare(b.id);
+      });
+    },
+
+    getGanttBarStyle(task) {
+      if (!task.timelineStart || !task.timelineEnd) return 'display:none';
+      const start = new Date(task.timelineStart);
+      const end = new Date(task.timelineEnd);
+      const now = new Date();
+      const totalDays = 20 * 7; // 20 weeks
+      const startOffset = Math.floor((start.getTime() - now.getTime()) / 86400000);
+      const duration = Math.floor((end.getTime() - start.getTime()) / 86400000) + 1;
+      const weekWidth = 168; // 7 days * 24px per day
+      const left = Math.max(0, (startOffset / 7) * weekWidth);
+      const width = Math.max(24, (duration / 7) * weekWidth);
+      return `left: ${left}px; width: ${width}px; min-width: 24px;`;
+    },
+
+    // ─── Activity Log ───
+    filteredActivityLogs() {
+      let result = this.activityLogs;
+      if (this.activityFilter.project) result = result.filter(l => l.project === this.activityFilter.project);
+      if (this.activityFilter.user) result = result.filter(l => l.changedBy === this.activityFilter.user);
+      return result;
+    },
+
+    clearActivityLog() {
+      if (!confirm('Clear all activity logs?')) return;
+      this.activityLogs = [];
+      this.saveData();
+    },
+
+    // ─── Project Actions ───
+    editProject(project) { this.openModal('project', project); },
+
+    saveProject() {
+      const data = this.modal.data;
+      if (this.modal.mode === 'edit') {
+        const idx = this.projects.findIndex(p => p.id === data.id);
+        if (idx >= 0) this.projects[idx] = { ...data };
+      } else {
+        this.projects.push({ ...data });
+      }
+      this.saveData();
+      this.modal.open = false;
+    },
+
+    deleteProject(id) {
+      if (!confirm('Delete project ' + id + '? All its tasks will become orphaned.')) return;
+      this.projects = this.projects.filter(p => p.id !== id);
+      this.saveData();
+    },
+
+    openProject(id) {
+      this.taskFilter.project = id;
+      this.currentView = 'tasks';
+    },
+  };
+}
+</script>
+</body>
+</html>
